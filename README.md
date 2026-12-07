@@ -100,6 +100,13 @@ orchestrator = Chorus::Orchestrator.new(client: client)
   classifier declined on another recommended model, in the same call. The
   answer may then come from that model. Pass `false` to always use the
   configured model.
+- `max_retries:` (default `2`) and `timeout:` (seconds per attempt, default
+  `600`): rate limits (429), overloads (529), server errors and dropped
+  connections are retried with exponential backoff before an error is raised.
+
+Calls go through Anthropic's official Ruby SDK (the `anthropic` gem), so
+credentials can also come from `ANTHROPIC_AUTH_TOKEN` or an `ant auth login`
+profile, not only `ANTHROPIC_API_KEY`.
 
 ### When a call fails
 
@@ -109,7 +116,11 @@ orchestrator = Chorus::Orchestrator.new(client: client)
   `#explanation` come from the API and may be `nil`).
 - `Chorus::TruncatedResponseError`: the answer was cut off at `max_tokens`
   or by the context window.
-- `Chorus::APIError`: the API returned an HTTP error.
+- `Chorus::APIError`: the call failed, after any retries. It exposes
+  `#status` (`nil` if there was no response) and `#error_type`. Subclasses
+  for the cases you may want to handle separately:
+  `Chorus::AuthenticationError` (401/403), `Chorus::RateLimitError` (429),
+  `Chorus::OverloadedError` (529) and `Chorus::ConnectionError`.
 
 The first two share the base class `Chorus::ResponseError`, which exposes
 `#stop_reason` and `#partial_text` (whatever text came back, which is not a
@@ -151,7 +162,8 @@ by the router, the size of the context slice sent, and the response.
 
 ```
 lib/chorus/
-├── client.rb              # sole point of contact with the Anthropic API (net/http)
+├── client.rb              # sole point of contact with the Anthropic API (official `anthropic` gem)
+├── errors.rb              # Chorus's error classes (API failures, refusals, cut-off answers)
 ├── agent.rb                # base class: factors out the call to Client
 ├── agents/
 │   ├── coder_agent.rb      # :coder — code, debugging, explaining code
@@ -227,7 +239,6 @@ intentionally does not include:
   each message is handled by a single agent from start to finish.
 - **LLM-generated summaries** — the other-agents summary in `slice_for` is a
   simple concatenation of truncated subjects, not an API call.
-- **Advanced error handling** (retries, backoff, etc.) on API calls.
 
 See [open issues](https://github.com/Amayyas/Chorus/issues) for the full,
 up-to-date backlog — the list above is the original MVP scope, not a
