@@ -56,11 +56,10 @@ module Chorus
       # The interpolated error message is clearer on one line than split
       # across a modifier-if, even though it runs right up against the
       # line-length limit.
-      # rubocop:disable Style/IfUnlessModifier
+      # rubocop:disable-next Style/IfUnlessModifier
       unless response.is_a?(Net::HTTPSuccess)
         raise APIError, "Anthropic API error (#{response.code}): #{response.body}"
       end
-      # rubocop:enable Style/IfUnlessModifier
 
       JSON.parse(response.body)
     end
