@@ -137,6 +137,39 @@ RSpec.describe Chorus::Client do
     end
   end
 
+  describe "refusal fallbacks in the request" do
+    before { stub_response_content([{ type: "text", text: "ok" }]) }
+
+    it "opts into server-side fallbacks by default" do
+      chat
+
+      expect(sent_requests.last["anthropic-beta"]).to eq("server-side-fallback-2026-07-01")
+      expect(sent_body).to include("fallbacks" => "default")
+    end
+
+    it "sends neither the beta header nor the parameter when fallbacks: false" do
+      described_class.new(api_key: "test-key", fallbacks: false).chat(system_prompt: "s", messages: [])
+
+      expect(sent_requests.last["anthropic-beta"]).to be_nil
+      expect(sent_body).not_to have_key("fallbacks")
+    end
+  end
+
+  describe "#chat when a fallback model answered" do
+    # Non-streaming: a declined partial is left out, and a `fallback` block
+    # marks where the other model took over.
+    it "returns the fallback model's answer" do
+      stub_response_content(
+        [
+          { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" } },
+          { type: "text", text: "Here is the port scanner." }
+        ]
+      )
+
+      expect(chat).to eq("Here is the port scanner.")
+    end
+  end
+
   describe ".new" do
     it "rejects an unknown effort level" do
       expect { described_class.new(api_key: "test-key", effort: "extreme") }.to raise_error(
