@@ -5,13 +5,7 @@
 
 ### Features
 
-* keep context slices bounded in long conversations ([92e6b5b](https://github.com/Amayyas/Chorus/commit/92e6b5bf011d545ee4fd842a3d35d6c59c5d1a31))
-* keep context slices bounded in long conversations ([db726e7](https://github.com/Amayyas/Chorus/commit/db726e73c953ca16100dd59f00f1940b630d427e))
-
-
-### Bug Fixes
-
-* pin mutant/mutant-rspec to 0.15.x for Ruby 3.2 compatibility ([fac1bc7](https://github.com/Amayyas/Chorus/commit/fac1bc785fbd7934d8e834247e9163c288007f26))
+* keep context slices bounded in long conversations ([db726e7](https://github.com/Amayyas/Chorus/commit/db726e73c953ca16100dd59f00f1940b630d427e)), closes [#4](https://github.com/Amayyas/Chorus/issues/4)
 
 ## [0.2.1](https://github.com/Amayyas/Chorus/compare/v0.2.0...v0.2.1) (2026-08-03)
 
