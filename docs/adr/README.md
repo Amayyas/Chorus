@@ -17,6 +17,7 @@ conversation that produced it is gone, and so a later change can say
 | [0006](0006-route-with-a-small-model-as-an-opt-in.md) | Offer an opt-in router that classifies messages with a small model | Accepted |
 | [0007](0007-search-the-web-with-the-server-side-tool.md) | Add a default web search agent that uses Anthropic's server-side tool | Accepted |
 | [0008](0008-persist-conversations-through-a-store.md) | Persist conversations through a pluggable store, starting with JSON Lines files | Accepted |
+| [0009](0009-let-a-memory-agent-read-the-transcript.md) | Let a memory agent read a capped transcript of the whole conversation | Accepted |
 
 ## When to write one
 
