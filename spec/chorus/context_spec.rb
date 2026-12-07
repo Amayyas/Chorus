@@ -95,4 +95,157 @@ RSpec.describe Chorus::Context do
       expect(slice[3]).to eq(role: "user", content: "Now add tests for it")
     end
   end
+
+  describe ".new" do
+    it "defaults to 5 own turns and 10 summary subjects" do
+      expect(context).to have_attributes(max_own_turns: 5, max_summary_subjects: 10)
+    end
+
+    it "accepts 0 own turns (fold everything) and 1 summary subject" do
+      context = described_class.new(max_own_turns: 0, max_summary_subjects: 1)
+
+      expect(context).to have_attributes(max_own_turns: 0, max_summary_subjects: 1)
+    end
+
+    it "rejects a negative max_own_turns" do
+      expect { described_class.new(max_own_turns: -1) }
+        .to raise_error(ArgumentError, "max_own_turns must be an Integer >= 0, got -1")
+    end
+
+    it "rejects a max_summary_subjects below 1" do
+      expect { described_class.new(max_summary_subjects: 0) }
+        .to raise_error(ArgumentError, "max_summary_subjects must be an Integer >= 1, got 0")
+    end
+
+    it "rejects a non-Integer limit" do
+      expect { described_class.new(max_own_turns: 2.5) }
+        .to raise_error(ArgumentError, "max_own_turns must be an Integer >= 0, got 2.5")
+    end
+  end
+
+  describe "#slice_for in a long conversation" do
+    # Records `count` (task, response) turns for `agent`, numbered from `from`.
+    def record_turns(context, agent, count, from: 1)
+      count.times do |offset|
+        number = from + offset
+        context.add_message(role: :user, content: "#{agent} task #{number}")
+        context.add_message(role: :assistant, content: "#{agent} answer #{number}", agent: agent)
+      end
+    end
+
+    it "replays only the most recent max_own_turns pairs verbatim" do
+      context = described_class.new(max_own_turns: 2)
+      record_turns(context, :coder, 4)
+
+      slice = context.slice_for(:coder, "next")
+
+      expect(slice.drop(1)).to eq(
+        [
+          { role: "user", content: "coder task 3" },
+          { role: "assistant", content: "coder answer 3" },
+          { role: "user", content: "coder task 4" },
+          { role: "assistant", content: "coder answer 4" },
+          { role: "user", content: "next" }
+        ]
+      )
+    end
+
+    it "folds older own turns into a single summary line of their subjects" do
+      context = described_class.new(max_own_turns: 2)
+      record_turns(context, :coder, 4)
+
+      slice = context.slice_for(:coder, "next")
+
+      expect(slice.first).to eq(role: "user", content: "[Your earlier work] coder task 1; coder task 2")
+      expect(slice).not_to include(hash_including(content: "coder answer 1"))
+    end
+
+    it "folds every own turn when max_own_turns is 0" do
+      context = described_class.new(max_own_turns: 0)
+      record_turns(context, :coder, 2)
+
+      slice = context.slice_for(:coder, "next")
+
+      expect(slice).to eq(
+        [
+          { role: "user", content: "[Your earlier work] coder task 1; coder task 2" },
+          { role: "user", content: "next" }
+        ]
+      )
+    end
+
+    it "adds no earlier-work line while the agent is within max_own_turns" do
+      context = described_class.new(max_own_turns: 2)
+      record_turns(context, :coder, 2)
+
+      slice = context.slice_for(:coder, "next")
+
+      expect(slice).not_to include(hash_including(content: a_string_including("[Your earlier work]")))
+    end
+
+    it "truncates long subjects in the earlier-work line" do
+      context = described_class.new(max_own_turns: 0)
+      context.add_message(role: :user, content: "a" * 200)
+      context.add_message(role: :assistant, content: "done", agent: :coder)
+
+      slice = context.slice_for(:coder, "next")
+
+      expect(slice.first[:content]).to eq("[Your earlier work] #{'a' * described_class::SUBJECT_LENGTH}…")
+    end
+
+    it "lists only the most recent max_summary_subjects in the other-agents summary" do
+      context = described_class.new(max_summary_subjects: 2)
+      record_turns(context, :research, 5)
+
+      slice = context.slice_for(:coder, "next")
+
+      expect(slice.first[:content]).to eq(
+        "[Other agents' context] (3 earlier omitted) research: research task 4; research: research task 5"
+      )
+    end
+
+    it "caps the earlier-work line at max_summary_subjects too" do
+      context = described_class.new(max_own_turns: 1, max_summary_subjects: 2)
+      record_turns(context, :coder, 5)
+
+      slice = context.slice_for(:coder, "next")
+
+      expect(slice.first[:content]).to eq("[Your earlier work] (2 earlier omitted) coder task 3; coder task 4")
+    end
+
+    it "keeps a repeated subject once, in the position of its latest occurrence" do
+      context = described_class.new(max_summary_subjects: 2)
+      context.add_message(role: :user, content: "status?")
+      context.add_message(role: :assistant, content: "fine", agent: :research)
+      context.add_message(role: :user, content: "who wrote it?")
+      context.add_message(role: :assistant, content: "someone", agent: :research)
+      context.add_message(role: :user, content: "status?")
+      context.add_message(role: :assistant, content: "still fine", agent: :research)
+
+      slice = context.slice_for(:coder, "next")
+
+      expect(slice.first[:content]).to eq("[Other agents' context] research: who wrote it?; research: status?")
+    end
+
+    # Acceptance test for #4: past the caps, a longer conversation must not
+    # make the slice any bigger. Both runs have two-digit "omitted" counts,
+    # so their slices are byte-for-byte the same length.
+    it "stays the same size whether the conversation is 50 or 100 turns long" do
+      slice_after = lambda do |turns_per_agent|
+        context = described_class.new
+        turns_per_agent.times do |index|
+          record_turns(context, :research, 1, from: index + 10)
+          record_turns(context, :coder, 1, from: index + 10)
+        end
+        context.slice_for(:coder, "next")
+      end
+
+      short = slice_after.call(25)
+      long = slice_after.call(50)
+
+      expect(long.size).to eq(short.size).and eq(1 + 1 + (2 * 5) + 1)
+      expect(long.sum { |message| message[:content].length })
+        .to eq(short.sum { |message| message[:content].length })
+    end
+  end
 end
