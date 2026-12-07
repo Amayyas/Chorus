@@ -15,6 +15,7 @@ conversation that produced it is gone, and so a later change can say
 | [0004](0004-call-the-api-through-the-official-ruby-sdk.md) | Call the Anthropic API through the official Ruby SDK | Accepted |
 | [0005](0005-record-each-exchange-atomically.md) | Record each exchange atomically, so a conversation can be shared across threads | Accepted |
 | [0006](0006-route-with-a-small-model-as-an-opt-in.md) | Offer an opt-in router that classifies messages with a small model | Accepted |
+| [0007](0007-search-the-web-with-the-server-side-tool.md) | Add a default web search agent that uses Anthropic's server-side tool | Accepted |
 
 ## When to write one
 
