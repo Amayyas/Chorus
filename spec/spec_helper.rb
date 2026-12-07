@@ -13,6 +13,8 @@ SimpleCov.formatters = [
 
 SimpleCov.start do
   add_filter "/spec/"
+  # Example apps are exercised by specs but aren't part of the gem.
+  add_filter "/examples/"
   # A regression floor, not an aspirational target: line coverage is 100%
   # since Client's specs exercise the real SDK against stubbed HTTP (#9).
   # The margin leaves room for a defensive line that's hard to reach.

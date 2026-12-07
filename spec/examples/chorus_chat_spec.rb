@@ -1,0 +1,127 @@
+# frozen_string_literal: true
+
+require "rack/test"
+require_relative "../../examples/sinatra/app"
+
+# Keeps examples/sinatra working: drives the app through Rack, with a stub
+# client in place of the API.
+RSpec.describe ChorusChat do
+  include Rack::Test::Methods
+
+  let(:client) { instance_double(Chorus::Client) }
+  let(:app) { described_class.new(conversations: ChorusChat::Conversations.new(client)) }
+
+  before do
+    # In development Sinatra only answers requests for localhost; Rack::Test
+    # defaults to example.org.
+    header "Host", "localhost"
+    allow(client).to receive(:chat) { |messages:, **| "Answer to: #{messages.last[:content]}" }
+  end
+
+  def json
+    JSON.parse(last_response.body)
+  end
+
+  def start_conversation
+    post "/conversations"
+    json.fetch("id")
+  end
+
+  def post_json(path, body)
+    post path, body, "CONTENT_TYPE" => "application/json"
+  end
+
+  def send_message(id, message)
+    post_json "/conversations/#{id}/messages", { message: message }.to_json
+  end
+
+  it "starts a conversation" do
+    post "/conversations"
+
+    expect(last_response.status).to eq(201)
+    expect(json["id"]).to match(/\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/)
+  end
+
+  it "routes a message to an agent and returns its answer" do
+    send_message(start_conversation, "There's a bug in my sort function")
+
+    expect(last_response).to be_ok
+    expect(last_response.content_type).to start_with("application/json")
+    expect(json).to eq("agent" => "coder", "response" => "Answer to: There's a bug in my sort function")
+  end
+
+  it "gives each conversation its own context" do
+    first = start_conversation
+    second = start_conversation
+    send_message(first, "There's a bug in my sort function")
+    send_message(second, "Now fix the bug in my parser")
+
+    expect(client).to have_received(:chat).with(
+      system_prompt: anything, messages: [{ role: "user", content: "Now fix the bug in my parser" }]
+    )
+  end
+
+  it "lists a conversation's messages" do
+    id = start_conversation
+    send_message(id, "What is the capital of France?")
+    get "/conversations/#{id}"
+
+    expect(json["messages"]).to eq(
+      [
+        { "role" => "user", "agent" => nil, "content" => "What is the capital of France?" },
+        { "role" => "assistant", "agent" => "research", "content" => "Answer to: What is the capital of France?" }
+      ]
+    )
+  end
+
+  it "answers 404 for an unknown conversation" do
+    send_message("nope", "Hello")
+
+    expect(last_response.status).to eq(404)
+    expect(json["error"]).to eq("No conversation nope")
+  end
+
+  it "answers 400 when the body is not valid JSON" do
+    post_json "/conversations/#{start_conversation}/messages", "message=hi"
+
+    expect(last_response.status).to eq(400)
+    expect(json["error"]).to include("not valid JSON")
+  end
+
+  [{ text: "hi" }, { message: "  " }, ["message"]].each do |body|
+    it "answers 400 for #{body.to_json}" do
+      post_json "/conversations/#{start_conversation}/messages", body.to_json
+
+      expect(last_response.status).to eq(400)
+      expect(json["error"]).to include('{"message": "..."}')
+    end
+  end
+
+  {
+    Chorus::RefusalError.new(partial_text: "", category: "cyber") => [422, "refusal"],
+    Chorus::TruncatedResponseError.new(stop_reason: "max_tokens", partial_text: "Th") => [422, "max_tokens"],
+    Chorus::OverloadedError.new("overloaded", status: 529) => [503, nil],
+    Chorus::RateLimitError.new("rate limited", status: 429) => [503, nil],
+    Chorus::ConnectionError.new("timed out") => [503, nil],
+    Chorus::APIError.new("bad request", status: 400) => [502, nil]
+  }.each do |error, (status, stop_reason)|
+    it "answers #{status} when the agent raises #{error.class.name.split('::').last}" do
+      id = start_conversation
+      allow(client).to receive(:chat).and_raise(error)
+      send_message(id, "Hello")
+
+      expect(last_response.status).to eq(status)
+      expect(json).to include("error" => error.message)
+      expect(json["stop_reason"]).to eq(stop_reason)
+    end
+  end
+
+  it "records nothing when the agent fails, so the message can be retried" do
+    id = start_conversation
+    allow(client).to receive(:chat).and_raise(Chorus::OverloadedError.new("overloaded"))
+    send_message(id, "Hello")
+    get "/conversations/#{id}"
+
+    expect(json["messages"]).to eq([])
+  end
+end
