@@ -180,6 +180,7 @@ though:
   follows completion order, not arrival order.
 
 If you need strict ordering, send one message at a time per conversation.
+For a complete setup, see the [Sinatra example](examples/sinatra/).
 To record an exchange yourself, use `Context#record_turn`. Two separate
 `add_message` calls can be split by another thread.
 [ADR 0005](docs/adr/0005-record-each-exchange-atomically.md) explains the
@@ -207,6 +208,13 @@ ANTHROPIC_API_KEY="sk-ant-..." ruby examples/demo.rb
 
 For each message, the script prints the message received, the agent chosen
 by the router, the size of the context slice sent, and the response.
+
+### In a web app
+
+[`examples/sinatra/`](examples/sinatra/) is a small JSON chat API on
+Sinatra and Puma: one shared `Client`, one `Orchestrator` per conversation,
+and API errors mapped to HTTP statuses. Its README shows how to run it, and
+how the same pieces fit into a Rails app.
 
 ## Architecture
 
