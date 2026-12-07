@@ -17,3 +17,4 @@ matcher:
     - Chorus::Orchestrator
     - Chorus::Client
     - Chorus::LLMRouter
+    - Chorus::Stores::FileStore
