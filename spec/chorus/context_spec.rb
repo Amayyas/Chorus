@@ -237,10 +237,10 @@ RSpec.describe Chorus::Context do
       expect(reloaded.last_agent).to eq(:coder)
     end
 
-    it "keeps timestamps to the microsecond" do
+    it "keeps timestamps to the microsecond (truncated, as ISO 8601 with 6 digits writes them)" do
       original = saved_context.tap { |context| context.add_message(role: :user, content: "Hi") }
 
-      expect(saved_context.full_history.first.timestamp).to eq(original.full_history.first.timestamp.round(6))
+      expect(saved_context.full_history.first.timestamp).to eq(original.full_history.first.timestamp.floor(6))
     end
 
     it "records nothing in memory when the store fails" do
