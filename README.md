@@ -82,6 +82,25 @@ context = Chorus::Context.new(max_own_turns: 10, max_summary_subjects: 20)
 orchestrator = Chorus::Orchestrator.new(context: context)
 ```
 
+### Choosing the model
+
+By default every agent talks to **Claude Opus 5.5** (`claude-opus-5-5`) at
+`medium` effort, through Anthropic API version `2026-10-21`. To change that,
+build the client yourself and hand it to the orchestrator:
+
+```ruby
+client = Chorus::Client.new(model: "claude-sonnet-5-5", effort: "high")
+orchestrator = Chorus::Orchestrator.new(client: client)
+```
+
+- `effort:` sets how much the model thinks before answering: `"low"`,
+  `"medium"`, `"high"`, `"xhigh"` or `"max"`. Pass `nil` for a model that
+  doesn't accept it.
+- `fallbacks:` (default `true`) lets the API re-run a request that a safety
+  classifier declined on another recommended model, in the same call. The
+  answer may then come from that model. Pass `false` to always use the
+  configured model.
+
 ### When a call fails
 
 `handle` raises instead of returning something that isn't a real answer:
