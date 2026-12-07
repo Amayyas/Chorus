@@ -16,6 +16,10 @@ module Chorus
     #   Chorus::LLMRouter's model when it picks an agent
     attr_reader :description
 
+    # @return [Array<Hash>, nil] tool definitions sent with every call (e.g.
+    #   server-side web search), or nil for an agent that uses no tools
+    attr_reader :tools
+
     # @param client [Chorus::Client] the API client used to talk to Claude
     def initialize(client:)
       @client = client
@@ -27,7 +31,9 @@ module Chorus
     #   as produced by `Chorus::Context#slice_for`.
     # @return [String] the agent's response text
     def call(context_slice)
-      @client.chat(system_prompt: system_prompt, messages: context_slice)
+      return @client.chat(system_prompt: system_prompt, messages: context_slice) unless tools
+
+      @client.chat(system_prompt: system_prompt, messages: context_slice, tools: tools)
     end
   end
 end

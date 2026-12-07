@@ -11,31 +11,32 @@ module Chorus
     CODER_KEYWORDS = %w[code bug function error debug script class method variable
                         exception refactor].freeze
 
+    # Words that, when present in a message, signal a need for current
+    # information (ADR 0007). Checked after CODER_KEYWORDS, so a message with
+    # a coding word still goes to :coder. Only words about *time*: topic
+    # words like "weather" or "price" also appear in timeless questions
+    # ("weather vs. climate", "price elasticity"); Chorus::LLMRouter can tell
+    # those apart.
+    WEB_KEYWORDS = %w[latest news today tonight yesterday tomorrow currently recent recently].freeze
+
     DEFAULT_AGENT = :research
 
     # @param message [String] the raw user message
     # @param previous_agent [Symbol, nil] the agent that answered the last
     #   turn. Accepted for the shared router interface, but not used: a
     #   keyword match says nothing about whether a message is a follow-up.
-    # @return [Symbol] the agent name that should handle this message (:coder or :research)
+    # @return [Symbol] the agent name that should handle this message
+    #   (:coder, :web or :research)
     def route(message, previous_agent: nil) # rubocop:disable Lint/UnusedMethodArgument
-      coding_task?(message) ? :coder : DEFAULT_AGENT
-    end
-
-    private
-
-    # Whole-word matching, not substring: a naive `include?` check would
-    # match "class" inside "classical" or "error" inside "errors", routing
-    # unrelated messages to :coder. Splitting into words first avoids that
-    # class of false positive.
-    #
-    # This doesn't make keyword matching perfect — a word like "function" is
-    # genuinely ambiguous ("a function" vs. "how it functions") and will
-    # still misroute some messages either way. That's an inherent limitation
-    # of keyword matching, not a bug; see the LLM-based router follow-up.
-    def coding_task?(message)
+      # Whole words, not substrings: `include?` would match "class" inside
+      # "classical" or "news" inside "renews". Matching stays imperfect:
+      # "function" is genuinely ambiguous ("a function" vs. "how it
+      # functions"); Chorus::LLMRouter exists for that.
       words = message.downcase.scan(/\w+/)
-      CODER_KEYWORDS.intersect?(words)
+      return :coder if CODER_KEYWORDS.intersect?(words)
+      return :web if WEB_KEYWORDS.intersect?(words)
+
+      DEFAULT_AGENT
     end
   end
 end

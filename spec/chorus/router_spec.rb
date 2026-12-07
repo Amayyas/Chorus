@@ -12,7 +12,16 @@ RSpec.describe Chorus::Router do
     "What is the capital of France?" => :research,
     "Can you explain how photosynthesis works?" => :research,
     "Summarize the history of the Roman Empire" => :research,
-    "What's the difference between weather and climate?" => :research
+    "What's the difference between weather and climate?" => :research,
+    "What's the latest news on the Mars mission?" => :web,
+    "Who won the match yesterday?" => :web,
+    "Is the museum open today?" => :web,
+    "What are recently released Ruby gems?" => :web,
+    # A coding word wins over a time word, so :coder routing is unchanged.
+    "Fix the bug in today's build script" => :coder,
+    # Topic words alone don't mean "current": these stay with :research.
+    "What is price elasticity?" => :research,
+    "How do weather forecasts work?" => :research
   }
 
   cases.each do |message, expected_agent|
