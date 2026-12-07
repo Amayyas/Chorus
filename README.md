@@ -59,18 +59,22 @@ result = orchestrator.handle("There's a bug in my sort function")
 
 result = orchestrator.handle("What is the capital of France?")
 # => { agent: :research, response: "..." }
+
+result = orchestrator.handle("What's the latest news on the Mars mission?")
+# => { agent: :web, response: "... (with source URLs)" }
 ```
 
 Under the hood, on every call:
 
-1. The router picks the agent (`:coder` or `:research`): by keywords in the
+1. The router picks the agent (`:coder`, `:research` or `:web`): by keywords in the
    message (`Chorus::Router`, the default), or by asking a small model if
    you opt in (`Chorus::LLMRouter`, see
    [Routing with a model](#routing-with-a-model)).
 2. `Chorus::Context#slice_for` builds the relevant context slice for that
    agent.
-3. The agent (`Chorus::Agents::CoderAgent` or `Chorus::Agents::ResearchAgent`)
-   sends that slice to the Anthropic API via `Chorus::Client`.
+3. The agent (`Chorus::Agents::CoderAgent`, `ResearchAgent` or
+   `WebSearchAgent`) sends that slice to the Anthropic API via
+   `Chorus::Client`.
 4. The response is recorded in `Chorus::Context`, tagged with the name of the
    agent that produced it.
 
@@ -133,11 +137,43 @@ Calls go through Anthropic's official Ruby SDK (the `anthropic` gem), so
 credentials can also come from `ANTHROPIC_AUTH_TOKEN` or an `ant auth login`
 profile, not only `ANTHROPIC_API_KEY`.
 
+### Searching the web
+
+The `:web` agent answers questions that need current information (news,
+releases, schedules) with Anthropic's server-side web search: the search
+runs on Anthropic's servers within the API call, and the answer ends with
+its sources' URLs. The keyword router sends it messages with a word about
+time (`latest`, `news`, `today`, `recently`…) and no coding word.
+
+- **Cost:** up to 5 searches per message, billed at $10 per 1,000 searches,
+  plus the search results as input tokens. Only messages routed to `:web`
+  pay this. To lower the cap, give the orchestrator your own agents:
+
+  ```ruby
+  client = Chorus::Client.new
+  agents = {
+    coder: Chorus::Agents::CoderAgent.new(client: client),
+    research: Chorus::Agents::ResearchAgent.new(client: client),
+    web: Chorus::Agents::WebSearchAgent.new(client: client, max_searches: 2)
+  }
+  orchestrator = Chorus::Orchestrator.new(client: client, agents: agents)
+  ```
+
+- **Requirements:** the tool needs Claude 4.6 or later. If an admin has
+  turned web search off for your organization in the Claude Console, the
+  agent answers without searching.
+- **Long searches** that the API pauses (`pause_turn`) are resumed
+  automatically, up to 5 times; only the answer's text is kept.
+
+[ADR 0007](docs/adr/0007-search-the-web-with-the-server-side-tool.md)
+explains the design.
+
 ### Routing with a model
 
 The default router matches keywords. It's free and instant, but it can't
 tell "how does this function work?" from "how does the economy function?",
-and it sends anything without a coding word to `:research`. You can opt in
+and it sends anything without a coding word or a word like "latest" or
+"today" to `:research`. You can opt in
 to `Chorus::LLMRouter`, which asks **Claude Haiku 5.5** which agent should
 answer:
 
@@ -241,8 +277,9 @@ No test makes a network call — `Chorus::Client` is always mocked.
 
 ## Running the demo
 
-`examples/demo.rb` simulates a 5-message conversation alternating between
-coding and research tasks, and makes REAL API calls (unlike the test suite).
+`examples/demo.rb` simulates a 6-message conversation across coding,
+research and web search tasks, and makes REAL API calls (unlike the test
+suite).
 Requires `ANTHROPIC_API_KEY`:
 
 ```bash
@@ -268,7 +305,8 @@ lib/chorus/
 ├── agent.rb                # base class: factors out the call to Client
 ├── agents/
 │   ├── coder_agent.rb      # :coder — code, debugging, explaining code
-│   └── research_agent.rb   # :research — research, synthesis, factual Q&A
+│   ├── research_agent.rb   # :research — research, synthesis, factual Q&A
+│   └── web_search_agent.rb # :web — current information, via server-side web search
 ├── configuration.rb        # Chorus.configure: app-wide defaults
 ├── context.rb              # full history + slice_for (the core of the concept)
 ├── router.rb               # default router: keyword matching, no API call
@@ -335,7 +373,6 @@ intentionally does not include:
 
 - **Persistent long-term memory** — all state lives in the Ruby process's
   memory; nothing is saved to disk or a database.
-- **More than 2 agents** — only `CoderAgent` and `ResearchAgent` exist.
 - **Explicit agent handoff** — an agent cannot delegate to another mid-response;
   each message is handled by a single agent from start to finish.
 - **LLM-generated summaries** — the other-agents summary in `slice_for` is a
