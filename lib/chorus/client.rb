@@ -78,10 +78,19 @@ module Chorus
       request
     end
 
+    # Joins every `text` block of the response, in order, with no separator.
+    #
+    # A response can hold several text blocks: with citations enabled the
+    # answer is split at each cited span ("According to the document, " /
+    # "the grass is green" / " and " / ...), and server tools interleave text
+    # with tool-result blocks. The blocks carry their own whitespace, so
+    # plain concatenation is the documented way to rebuild the answer —
+    # taking only the first block would silently truncate it (#8). Non-text
+    # blocks (thinking, tool use/results) are skipped.
     def extract_text(response)
-      content = response.fetch("content", [])
-      text_block = content.find { |block| block["type"] == "text" }
-      text_block ? text_block["text"] : ""
+      response.fetch("content", [])
+              .select { |block| block["type"] == "text" }
+              .sum("") { |block| block["text"] }
     end
   end
 end
