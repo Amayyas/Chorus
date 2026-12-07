@@ -75,34 +75,55 @@ Under the hood, on every call:
 The slice stays bounded however long the conversation runs: an agent sees
 its own last 5 exchanges in full, and anything older, along with what other
 agents worked on, appears only as a short list of topics (at most 10 per
-list). Both limits are configurable:
+list). Both limits can be changed (see [Configuration](#configuration)).
 
-```ruby
-context = Chorus::Context.new(max_own_turns: 10, max_summary_subjects: 20)
-orchestrator = Chorus::Orchestrator.new(context: context)
-```
-
-### Choosing the model
+### Configuration
 
 By default every agent talks to **Claude Opus 5.5** (`claude-opus-5-5`) at
-`medium` effort, through Anthropic API version `2026-10-21`. To change that,
-build the client yourself and hand it to the orchestrator:
+`medium` effort, through Anthropic API version `2026-10-21`. Set app-wide
+defaults once, at boot (in Rails, an initializer):
 
 ```ruby
-client = Chorus::Client.new(model: "claude-sonnet-5-5", effort: "high")
-orchestrator = Chorus::Orchestrator.new(client: client)
+Chorus.configure do |config|
+  config.model = "claude-sonnet-5-5"
+  config.effort = "high"
+  config.max_retries = 4
+  config.max_own_turns = 10
+  config.max_summary_subjects = 20
+end
+
+orchestrator = Chorus::Orchestrator.new # uses the settings above
 ```
 
-- `effort:` sets how much the model thinks before answering: `"low"`,
-  `"medium"`, `"high"`, `"xhigh"` or `"max"`. Pass `nil` for a model that
-  doesn't accept it.
-- `fallbacks:` (default `true`) lets the API re-run a request that a safety
+Every `Chorus::Client` and `Chorus::Context` reads these when it's created.
+An argument passed to `.new` always wins, so one orchestrator can differ
+from the rest:
+
+```ruby
+client = Chorus::Client.new(model: "claude-opus-5-5", effort: "max")
+context = Chorus::Context.new(max_own_turns: 3)
+orchestrator = Chorus::Orchestrator.new(client: client, context: context)
+```
+
+Changing the configuration later doesn't affect objects that already exist.
+`Chorus.reset_configuration!` restores the built-in defaults, which is
+useful in tests. The settings:
+
+- `api_key` (default `nil`): your Anthropic API key. When `nil`, the SDK
+  looks for credentials itself (see below).
+- `model` (default `"claude-opus-5-5"`).
+- `effort` (default `"medium"`): how much the model thinks before
+  answering, one of `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`.
+  Use `nil` for a model that doesn't accept it.
+- `fallbacks` (default `true`) lets the API re-run a request that a safety
   classifier declined on another recommended model, in the same call. The
-  answer may then come from that model. Pass `false` to always use the
+  answer may then come from that model. Use `false` to always get the
   configured model.
-- `max_retries:` (default `2`) and `timeout:` (seconds per attempt, default
+- `max_retries` (default `2`) and `timeout` (seconds per attempt, default
   `600`): rate limits (429), overloads (529), server errors and dropped
   connections are retried with exponential backoff before an error is raised.
+- `max_own_turns` (default `5`) and `max_summary_subjects` (default `10`):
+  the context limits described above.
 
 Calls go through Anthropic's official Ruby SDK (the `anthropic` gem), so
 credentials can also come from `ANTHROPIC_AUTH_TOKEN` or an `ant auth login`
