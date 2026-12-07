@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/Amayyas/Chorus/compare/v0.5.1...v0.6.0) (2026-12-07)
+
+
+### Features
+
+* add Chorus.configure for app-wide defaults ([50974c6](https://github.com/Amayyas/Chorus/commit/50974c6823d90cc8886629aee07e7892abf432ac)), closes [#7](https://github.com/Amayyas/Chorus/issues/7)
+
 ## [0.5.1](https://github.com/Amayyas/Chorus/compare/v0.5.0...v0.5.1) (2026-12-07)
 
 
