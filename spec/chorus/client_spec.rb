@@ -14,8 +14,8 @@ RSpec.describe Chorus::Client do
     allow(Net::HTTP).to receive(:new).and_return(http)
   end
 
-  def stub_response_content(blocks)
-    stub_response(content: blocks)
+  def stub_response_content(blocks, stop_reason: "end_turn")
+    stub_response(content: blocks, stop_reason: stop_reason)
   end
 
   def chat
@@ -69,6 +69,69 @@ RSpec.describe Chorus::Client do
       stub_response(id: "msg_1", type: "message")
 
       expect(chat).to eq("")
+    end
+
+    it "treats a stop_sequence stop as a complete answer" do
+      stub_response_content([{ type: "text", text: "Done" }], stop_reason: "stop_sequence")
+
+      expect(chat).to eq("Done")
+    end
+  end
+
+  describe "#chat when the model declines (stop_reason: refusal)" do
+    it "raises RefusalError with the category and explanation from stop_details" do
+      stub_response(
+        content: [],
+        stop_reason: "refusal",
+        stop_details: { type: "refusal", category: "cyber", explanation: "Declined by a safety classifier." }
+      )
+
+      expect { chat }.to raise_error(Chorus::RefusalError, "The model declined the request (cyber)") { |error|
+        expect(error).to have_attributes(
+          stop_reason: "refusal", category: "cyber",
+          explanation: "Declined by a safety classifier.", partial_text: ""
+        )
+      }
+    end
+
+    it "keeps text written before a mid-answer refusal as partial_text, not as the answer" do
+      stub_response(content: [{ type: "text", text: "Sure, first you" }], stop_reason: "refusal", stop_details: nil)
+
+      expect { chat }.to raise_error(Chorus::RefusalError) { |error|
+        expect(error).to have_attributes(partial_text: "Sure, first you", category: nil, explanation: nil)
+      }
+    end
+
+    it "omits the category from the message when stop_details is null" do
+      stub_response(content: [], stop_reason: "refusal", stop_details: nil)
+
+      expect { chat }.to raise_error(Chorus::RefusalError, "The model declined the request")
+    end
+
+    it "can be rescued as a ResponseError" do
+      stub_response(content: [], stop_reason: "refusal", stop_details: nil)
+
+      expect { chat }.to raise_error(Chorus::ResponseError)
+    end
+  end
+
+  describe "#chat when the answer is cut off" do
+    %w[max_tokens model_context_window_exceeded].each do |stop_reason|
+      it "raises TruncatedResponseError with the partial text on #{stop_reason}" do
+        stub_response_content([{ type: "text", text: "The three steps are: one, two" }], stop_reason: stop_reason)
+
+        expect { chat }.to raise_error(
+          Chorus::TruncatedResponseError, "The response was cut off before it finished (#{stop_reason})"
+        ) { |error|
+          expect(error).to have_attributes(stop_reason: stop_reason, partial_text: "The three steps are: one, two")
+        }
+      end
+    end
+
+    it "can be rescued as a ResponseError" do
+      stub_response_content([], stop_reason: "max_tokens")
+
+      expect { chat }.to raise_error(Chorus::ResponseError)
     end
   end
 end

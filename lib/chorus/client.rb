@@ -15,6 +15,60 @@ module Chorus
   # Raised when the Anthropic API returns a non-2xx response.
   class APIError < StandardError; end
 
+  # Raised when the API call succeeded (HTTP 200) but did not produce a
+  # complete answer. Rescue this to handle every such case at once.
+  class ResponseError < StandardError
+    # @return [String] the response's `stop_reason`, e.g. "refusal" or "max_tokens"
+    attr_reader :stop_reason
+
+    # @return [String] whatever text the response did contain (may be empty).
+    #   Not a usable answer: it was cut off or declined part-way.
+    attr_reader :partial_text
+
+    # @param message [String]
+    # @param stop_reason [String]
+    # @param partial_text [String]
+    def initialize(message, stop_reason:, partial_text:)
+      super(message)
+      @stop_reason = stop_reason
+      @partial_text = partial_text
+    end
+  end
+
+  # Raised when the model declined the request (`stop_reason: "refusal"`). This
+  # can happen before any output or part-way through; either way the text is
+  # not an answer.
+  class RefusalError < ResponseError
+    # @return [String, nil] the refusal category from `stop_details`, e.g.
+    #   "cyber"; nil when the API doesn't give one
+    attr_reader :category
+
+    # @return [String, nil] the API's explanation from `stop_details`, if any
+    attr_reader :explanation
+
+    # @param stop_details [Hash, nil] the response's `stop_details`, which the
+    #   API documents as informational and possibly null
+    # @param partial_text [String]
+    def initialize(stop_details:, partial_text:)
+      details = stop_details || {}
+      @category = details["category"]
+      @explanation = details["explanation"]
+      super("The model declined the request#{" (#{@category})" if @category}",
+            stop_reason: "refusal", partial_text: partial_text)
+    end
+  end
+
+  # Raised when the answer was cut off before it finished: it hit `max_tokens`
+  # or ran out of context window.
+  class TruncatedResponseError < ResponseError
+    # @param stop_reason [String] "max_tokens" or "model_context_window_exceeded"
+    # @param partial_text [String]
+    def initialize(stop_reason:, partial_text:)
+      super("The response was cut off before it finished (#{stop_reason})",
+            stop_reason: stop_reason, partial_text: partial_text)
+    end
+  end
+
   # Thin wrapper around the Anthropic Messages API. This is the ONLY class in
   # Chorus allowed to perform HTTP calls — every agent goes through it.
   class Client
@@ -22,6 +76,9 @@ module Chorus
     ANTHROPIC_VERSION = "2023-06-01"
     DEFAULT_MODEL = "claude-opus-4-8"
     DEFAULT_MAX_TOKENS = 4096
+
+    # Stop reasons that mean the answer was cut off rather than finished.
+    TRUNCATION_STOP_REASONS = %w[max_tokens model_context_window_exceeded].freeze
 
     # @param api_key [String, nil] Anthropic API key. Defaults to ENV["ANTHROPIC_API_KEY"].
     # @param model [String] model id to use for every call made by this client.
@@ -38,9 +95,14 @@ module Chorus
     # @param messages [Array<Hash>] conversation turns, each `{role:, content:}`.
     # @param max_tokens [Integer] maximum tokens to generate.
     # @return [String] the text of Claude's response.
+    # @raise [Chorus::APIError] if the API returns a non-2xx response
+    # @raise [Chorus::RefusalError] if the model declined the request
+    # @raise [Chorus::TruncatedResponseError] if the answer was cut off
     def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS)
       response = post_message(system_prompt: system_prompt, messages: messages, max_tokens: max_tokens)
-      extract_text(response)
+      text = extract_text(response)
+      check_stop_reason(response, text)
+      text
     end
 
     private
@@ -76,6 +138,19 @@ module Chorus
         messages: messages
       )
       request
+    end
+
+    # A 200 response isn't necessarily a complete answer. Refusals and cut-off
+    # answers would otherwise come back looking like normal (empty or partial)
+    # text and be recorded as the agent's reply (#55). Other stop reasons
+    # (end_turn, stop_sequence, ...) are treated as complete.
+    def check_stop_reason(response, text)
+      case (stop_reason = response["stop_reason"])
+      when "refusal"
+        raise RefusalError.new(stop_details: response["stop_details"], partial_text: text)
+      when *TRUNCATION_STOP_REASONS
+        raise TruncatedResponseError.new(stop_reason: stop_reason, partial_text: text)
+      end
     end
 
     # Joins every `text` block of the response, in order, with no separator.
