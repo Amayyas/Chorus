@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/Amayyas/Chorus/compare/v0.7.0...v0.8.0) (2026-12-07)
+
+
+### Features
+
+* add a web search agent, routed to by default ([2e81f91](https://github.com/Amayyas/Chorus/commit/2e81f919852065d53a6fcbeb96fde80a3bba9698)), closes [#11](https://github.com/Amayyas/Chorus/issues/11)
+* let Client#chat send tools and resume paused server-tool turns ([7560528](https://github.com/Amayyas/Chorus/commit/75605283689964c1b8cac54ac9ce2898d0054ce9))
+
 ## [0.7.0](https://github.com/Amayyas/Chorus/compare/v0.6.0...v0.7.0) (2026-12-07)
 
 
