@@ -13,14 +13,15 @@ SimpleCov.formatters = [
 
 SimpleCov.start do
   add_filter "/spec/"
-  # Set to the actual measured baseline (client.rb's HTTP-calling code is
-  # mocked out everywhere and only ~44% covered — see issue #9). This is a
-  # regression floor, not an aspirational target; raise it once #9 adds
-  # HTTP-contract specs for Client.
-  minimum_coverage 80
+  # A regression floor, not an aspirational target: line coverage is 100%
+  # since Client's specs exercise the real SDK against stubbed HTTP (#9).
+  # The margin leaves room for a defensive line that's hard to reach.
+  minimum_coverage 95
 end
 
 require "chorus"
+# Blocks every real HTTP connection; Client specs stub the API with WebMock.
+require "webmock/rspec"
 
 RSpec.configure do |config|
   config.expect_with :rspec do |expectations|

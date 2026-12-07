@@ -25,4 +25,9 @@ Gem::Specification.new do |spec|
 
   spec.files = Dir["lib/**/*.rb", "README.md", "LICENSE.txt", "chorus-llm.gemspec"]
   spec.require_paths = ["lib"]
+
+  # Anthropic's official SDK: retries, timeouts, typed errors and the beta
+  # Messages API (refusal fallbacks). 2.17 is the first release checked to
+  # support `fallbacks: :default` and API version 2026-10-21. See ADR 0004.
+  spec.add_dependency "anthropic", "~> 2.17"
 end
