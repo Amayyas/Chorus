@@ -41,3 +41,10 @@ RSpec/ExampleLength:
 
 RSpec/NestedGroups:
   Max: 4
+
+# Context is one cohesive unit: the slicing rules (ADRs 0001, 0003) over a
+# thread-safe, optionally saved history (ADRs 0005, 0008). Splitting it only
+# to meet a line count would scatter those rules across files.
+Metrics/ClassLength:
+  Exclude:
+    - "lib/chorus/context.rb"

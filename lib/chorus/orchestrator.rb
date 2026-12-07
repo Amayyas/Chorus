@@ -19,12 +19,20 @@ module Chorus
     # @param router [#route, nil] decides which agent handles a message
     #   (Chorus::Router, Chorus::LLMRouter or your own). By default, the one
     #   `Chorus.configuration.router` names, over this orchestrator's agents.
-    # @param context [Chorus::Context] shared conversation state
+    # @param context [Chorus::Context, nil] shared conversation state; by
+    #   default a new Context (loaded from the store if `conversation_id` is
+    #   given)
     # @param agents [Hash{Symbol => Chorus::Agent}] agent name => agent instance
-    # @raise [ArgumentError] if `Chorus.configuration.router` is unknown
-    def initialize(client: Chorus::Client.new, router: nil, context: Chorus::Context.new, agents: nil)
+    # @param conversation_id [String, nil] continue this saved conversation,
+    #   through `Chorus.configuration.store` (ADR 0008)
+    # @raise [ArgumentError] if `Chorus.configuration.router` is unknown, if
+    #   both `context` and `conversation_id` are given, or if
+    #   `conversation_id` is given with no store configured
+    def initialize(client: Chorus::Client.new, router: nil, context: nil, agents: nil, conversation_id: nil)
+      raise ArgumentError, "pass either context: or conversation_id:, not both" if context && conversation_id
+
       @client = client
-      @context = context
+      @context = context || Chorus::Context.new(conversation_id: conversation_id)
       @agents = agents || default_agents
       @router = router || default_router
       @router_takes_previous_agent = takes_previous_agent?(@router)

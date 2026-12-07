@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "stores/message_format"
+
 module Chorus
   # Represents the full shared state of a conversation, and knows how to carve
   # out the slice of it that is relevant to a given agent and task.
@@ -15,6 +17,11 @@ module Chorus
   # adjacent pair in one step, so concurrent callers can never interleave
   # them. Concurrent turns are not ordered, though: each is recorded when it
   # completes, and a slice only sees turns recorded before it was built.
+  #
+  # With a store and a conversation id (ADR 0008), the history is loaded
+  # from the store once, when the context is created, and every new message
+  # is saved through it as it's recorded. Without them, history lives only
+  # in this object's memory.
   class Context
     Message = Struct.new(:role, :content, :agent, :timestamp, keyword_init: true)
 
@@ -36,21 +43,34 @@ module Chorus
     # @return [Integer] how many subjects each summary line lists at most
     attr_reader :max_summary_subjects
 
-    # Both limits default to the matching `Chorus.configuration` setting (see
-    # Chorus.configure), read when the context is created.
+    # @return [String, nil] the id this conversation is saved under, or nil
+    #   if it isn't saved
+    attr_reader :conversation_id
+
+    # Every argument but `conversation_id` defaults to the matching
+    # `Chorus.configuration` setting (see Chorus.configure), read when the
+    # context is created.
     #
     # @param max_own_turns [Integer] how many of an agent's own most recent
     #   (task, response) pairs to replay verbatim (0 or more). Older ones are
     #   folded into a one-line summary of their subjects.
     # @param max_summary_subjects [Integer] how many subjects each summary
     #   line lists (1 or more); older subjects are counted, not listed.
-    # @raise [ArgumentError] if either limit is not an Integer in range
+    # @param store [#load, #append, nil] where conversations are saved, e.g.
+    #   a Chorus::Stores::FileStore. Only used with a `conversation_id`.
+    # @param conversation_id [String, nil] the conversation to load and save
+    #   to; nil keeps the history in memory only
+    # @raise [ArgumentError] if either limit is not an Integer in range, or
+    #   if `conversation_id` is given without a store
     def initialize(max_own_turns: Chorus.configuration.max_own_turns,
-                   max_summary_subjects: Chorus.configuration.max_summary_subjects)
+                   max_summary_subjects: Chorus.configuration.max_summary_subjects,
+                   store: Chorus.configuration.store, conversation_id: nil)
       @max_own_turns = validate_limit(:max_own_turns, max_own_turns, minimum: 0)
       @max_summary_subjects = validate_limit(:max_summary_subjects, max_summary_subjects, minimum: 1)
-      @messages = []
       @lock = Mutex.new
+      @conversation_id = conversation_id
+      @store = store_for(store, conversation_id)
+      @messages = @store ? @store.load(conversation_id).map { |saved| Stores::MessageFormat.load(saved) } : []
     end
 
     # Records one exchange: the user's message and the agent's reply, appended
@@ -62,12 +82,13 @@ module Chorus
     # @param response [String] the agent's reply
     # @param agent [Symbol] the agent that replied, e.g. :coder
     # @return [void]
+    # @raise if the store fails to save it; nothing is recorded then
     def record_turn(user_message:, response:, agent:)
       timestamp = Time.now
-      @lock.synchronize do
-        @messages << Message.new(role: :user, content: user_message, agent: nil, timestamp: timestamp)
-        @messages << Message.new(role: :assistant, content: response, agent: agent, timestamp: timestamp)
-      end
+      record(
+        Message.new(role: :user, content: user_message, agent: nil, timestamp: timestamp),
+        Message.new(role: :assistant, content: response, agent: agent, timestamp: timestamp)
+      )
     end
 
     # Appends a single message. Safe to call from several threads, but two
@@ -78,9 +99,9 @@ module Chorus
     # @param content [String] the message text
     # @param agent [Symbol, nil] which agent produced this message (nil for user messages)
     # @return [void]
+    # @raise if the store fails to save it; nothing is recorded then
     def add_message(role:, content:, agent: nil)
-      message = Message.new(role: role, content: content, agent: agent, timestamp: Time.now)
-      @lock.synchronize { @messages << message }
+      record(Message.new(role: role, content: content, agent: agent, timestamp: Time.now))
     end
 
     # @return [Symbol, nil] the agent that answered the most recent recorded
@@ -129,6 +150,23 @@ module Chorus
     end
 
     private
+
+    # Saves `messages` (one `append`, so all or none) and only then adds them
+    # to the in-memory history, all under the lock: a failed save records
+    # nothing anywhere, and saved order matches memory order.
+    def record(*messages)
+      @lock.synchronize do
+        @store&.append(@conversation_id, messages.map { |message| Stores::MessageFormat.dump(message) })
+        @messages.concat(messages)
+      end
+    end
+
+    def store_for(store, conversation_id)
+      return nil unless conversation_id
+      return store if store
+
+      raise ArgumentError, "conversation_id needs a store: set Chorus.configuration.store or pass store:"
+    end
 
     # The body of `slice_for`, run while holding the lock: every helper below
     # reads @messages, and they must all see the same log.
