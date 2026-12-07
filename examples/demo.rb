@@ -18,7 +18,10 @@ MESSAGES = [
   # Routed to the web search agent: searches the web (a few searches, billed
   # per search) and answers with its sources.
   "What's the latest stable Ruby release, and when did it come out?",
-  "I'm getting an exception when I call my palindrome function on an empty string — why?"
+  "I'm getting an exception when I call my palindrome function on an empty string — why?",
+  # Routed to the memory agent, which reads a transcript of the whole
+  # conversation instead of a slice.
+  "Can you recall the questions I asked you earlier, apart from the programming ones?"
 ].freeze
 
 def separator
