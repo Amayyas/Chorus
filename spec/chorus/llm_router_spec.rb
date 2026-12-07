@@ -28,7 +28,7 @@ RSpec.describe Chorus::LLMRouter do
 
       expect(sent_request[:output_schema]).to eq(
         type: "object",
-        properties: { agent: { type: "string", enum: %w[coder research web] } },
+        properties: { agent: { type: "string", enum: %w[coder research web memory] } },
         required: ["agent"],
         additionalProperties: false
       )
@@ -128,7 +128,8 @@ RSpec.describe Chorus::LLMRouter do
     it "chooses between the built-in agents by default" do
       expect(router.agents).to eq(coder: Chorus::Agents::CoderAgent::DESCRIPTION,
                                   research: Chorus::Agents::ResearchAgent::DESCRIPTION,
-                                  web: Chorus::Agents::WebSearchAgent::DESCRIPTION)
+                                  web: Chorus::Agents::WebSearchAgent::DESCRIPTION,
+                                  memory: Chorus::Agents::MemoryAgent::DESCRIPTION)
     end
 
     it "accepts custom agents, with names as strings or symbols" do
@@ -163,6 +164,19 @@ RSpec.describe Chorus::LLMRouter do
   # actually goes over the wire.
   describe "the HTTP request" do
     let(:api_url) { "https://api.anthropic.com/v1/messages" }
+    let(:expected_output_config) do
+      {
+        "effort" => "low",
+        "format" => {
+          "type" => "json_schema",
+          "schema" => {
+            "type" => "object",
+            "properties" => { "agent" => { "type" => "string", "enum" => %w[coder research web memory] } },
+            "required" => ["agent"], "additionalProperties" => false
+          }
+        }
+      }
+    end
 
     before do
       Chorus.configure { |config| config.api_key = "test-key" }
@@ -183,18 +197,7 @@ RSpec.describe Chorus::LLMRouter do
         a_request(:post, api_url).with do |request|
           body = JSON.parse(request.body)
           body["model"] == "claude-haiku-5-5" && !body.key?("fallbacks") &&
-            !request.headers.key?("Anthropic-Beta") &&
-            body["output_config"] == {
-              "effort" => "low",
-              "format" => {
-                "type" => "json_schema",
-                "schema" => {
-                  "type" => "object",
-                  "properties" => { "agent" => { "type" => "string", "enum" => %w[coder research web] } },
-                  "required" => ["agent"], "additionalProperties" => false
-                }
-              }
-            }
+            !request.headers.key?("Anthropic-Beta") && body["output_config"] == expected_output_config
         end
       ).to have_been_made.once
     end

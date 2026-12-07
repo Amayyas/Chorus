@@ -7,6 +7,7 @@ require_relative "router"
 require_relative "agents/coder_agent"
 require_relative "agents/research_agent"
 require_relative "agents/web_search_agent"
+require_relative "agents/memory_agent"
 
 module Chorus
   # Routes each message by asking a small, fast model which agent should
@@ -37,7 +38,8 @@ module Chorus
     DEFAULT_AGENTS = {
       coder: Agents::CoderAgent::DESCRIPTION,
       research: Agents::ResearchAgent::DESCRIPTION,
-      web: Agents::WebSearchAgent::DESCRIPTION
+      web: Agents::WebSearchAgent::DESCRIPTION,
+      memory: Agents::MemoryAgent::DESCRIPTION
     }.freeze
 
     # @return [Hash{Symbol => String}] the agents it chooses between, with

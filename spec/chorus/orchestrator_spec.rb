@@ -31,6 +31,25 @@ RSpec.describe Chorus::Orchestrator do
     expect(client).to have_received(:chat).with(hash_including(tools: [hash_including(name: "web_search")]))
   end
 
+  it "routes a question about the conversation to the memory agent, with a transcript" do
+    orchestrator.handle("There's a bug in my code")
+    result = orchestrator.handle("What did I ask you earlier?")
+
+    expect(result[:agent]).to eq(:memory)
+    transcript = a_string_including("User: There's a bug in my code\n\ncoder: mocked response")
+    expect(client).to have_received(:chat).with(
+      system_prompt: Chorus::Agents::MemoryAgent::SYSTEM_PROMPT, messages: [{ role: "user", content: transcript }]
+    )
+  end
+
+  it "gives a custom agent object without slice_from the usual slice" do
+    custom = Class.new { def call(slice) = "Saw #{slice.size} message(s)" }.new
+    router = instance_double(Chorus::Router, route: :custom)
+    orchestrator = described_class.new(client: client, router: router, agents: { custom: custom })
+
+    expect(orchestrator.handle("Hello")[:response]).to eq("Saw 1 message(s)")
+  end
+
   it "routes a research task to the research agent and returns its response" do
     result = orchestrator.handle("What is the capital of France?")
 

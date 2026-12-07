@@ -96,6 +96,69 @@ RSpec.describe Chorus::Context do
     end
   end
 
+  describe "#transcript_for" do
+    def content(context, max_turns: 30)
+      slice = context.transcript_for("What did I ask?", max_turns: max_turns)
+      expect(slice.size).to eq(1)
+      expect(slice.first[:role]).to eq("user")
+      slice.first[:content]
+    end
+
+    it "shows every exchange in full, with its speaker, then the question" do
+      context.record_turn(user_message: "Fix my parser", response: "Here's the fix", agent: :coder)
+      context.record_turn(user_message: "What is Ruby?", response: "A language", agent: :research)
+
+      expect(content(context)).to eq(<<~TRANSCRIPT.chomp)
+        <transcript>
+        User: Fix my parser
+
+        coder: Here's the fix
+
+        User: What is Ruby?
+
+        research: A language
+        </transcript>
+
+        <question>
+        What did I ask?
+        </question>
+      TRANSCRIPT
+    end
+
+    it "keeps only the last max_turns exchanges and counts the rest" do
+      5.times { |i| context.record_turn(user_message: "task #{i}", response: "answer #{i}", agent: :coder) }
+
+      transcript = content(context, max_turns: 2)
+
+      expect(transcript).to include("(3 earlier exchanges omitted)", "User: task 3", "coder: answer 4")
+      expect(transcript).not_to include("task 2")
+    end
+
+    it "says \"exchange\" for a single omitted one" do
+      2.times { |i| context.record_turn(user_message: "task #{i}", response: "answer #{i}", agent: :coder) }
+
+      expect(content(context, max_turns: 1)).to include("(1 earlier exchange omitted)")
+    end
+
+    it "shows full answers, not truncated subjects" do
+      long_answer = "x" * 500
+      context.record_turn(user_message: "Explain", response: long_answer, agent: :research)
+
+      expect(content(context)).to include("research: #{long_answer}")
+    end
+
+    it "keeps messages recorded before the first user message, and unattributed replies" do
+      context.add_message(role: :assistant, content: "Welcome!")
+      context.add_message(role: :user, content: "Hi")
+
+      expect(content(context)).to include("Assistant: Welcome!\n\nUser: Hi")
+    end
+
+    it "says so when nothing has been said yet" do
+      expect(content(context)).to include("<transcript>\n(nothing has been said yet)\n</transcript>")
+    end
+  end
+
   describe "#last_agent" do
     it "is nil before any agent has answered" do
       context.add_message(role: :user, content: "Hello")

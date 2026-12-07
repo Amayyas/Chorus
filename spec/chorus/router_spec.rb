@@ -19,6 +19,12 @@ RSpec.describe Chorus::Router do
     "What are recently released Ruby gems?" => :web,
     # A coding word wins over a time word, so :coder routing is unchanged.
     "Fix the bug in today's build script" => :coder,
+    "What did I ask you earlier?" => :memory,
+    "Do you remember my favourite colour?" => :memory,
+    "Please recall what we decided" => :memory,
+    # A coding word wins over a memory word; a memory word over a time word.
+    "Fix the bug I mentioned earlier" => :coder,
+    "What was the latest thing I asked you to remember?" => :memory,
     # Topic words alone don't mean "current": these stay with :research.
     "What is price elasticity?" => :research,
     "How do weather forecasts work?" => :research

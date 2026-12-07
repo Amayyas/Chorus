@@ -6,6 +6,7 @@ require_relative "llm_router"
 require_relative "agents/coder_agent"
 require_relative "agents/research_agent"
 require_relative "agents/web_search_agent"
+require_relative "agents/memory_agent"
 
 module Chorus
   # Main entry point of Chorus. Ties together the Router, Context and Agents:
@@ -55,8 +56,7 @@ module Chorus
       agent_name = route(user_message)
       agent = @agents.fetch(agent_name) { raise ArgumentError, "Unknown agent: #{agent_name}" }
 
-      context_slice = @context.slice_for(agent_name, user_message)
-      response = agent.call(context_slice)
+      response = agent.call(slice_for(agent, agent_name, user_message))
 
       @context.record_turn(user_message: user_message, response: response, agent: agent_name)
 
@@ -64,6 +64,14 @@ module Chorus
     end
 
     private
+
+    # The agent builds its own view if it can (Agent#slice_from); a custom
+    # agent object that can't gets the usual slice.
+    def slice_for(agent, agent_name, user_message)
+      return agent.slice_from(@context, user_message) if agent.respond_to?(:slice_from)
+
+      @context.slice_for(agent_name, user_message)
+    end
 
     # Tells the router which agent answered the last turn, so a follow-up can
     # stay with it, unless the router is a custom one whose `route` takes
@@ -95,7 +103,8 @@ module Chorus
       {
         coder: Chorus::Agents::CoderAgent.new(client: @client),
         research: Chorus::Agents::ResearchAgent.new(client: @client),
-        web: Chorus::Agents::WebSearchAgent.new(client: @client)
+        web: Chorus::Agents::WebSearchAgent.new(client: @client),
+        memory: Chorus::Agents::MemoryAgent.new(client: @client)
       }
     end
   end

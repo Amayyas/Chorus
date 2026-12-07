@@ -25,6 +25,17 @@ module Chorus
       @client = client
     end
 
+    # What this agent is shown for `task`: by default its slice of the
+    # conversation (Context#slice_for). An agent that needs a different view
+    # overrides this, as Chorus::Agents::MemoryAgent does (ADR 0009).
+    #
+    # @param context [Chorus::Context]
+    # @param task [String] the current user message
+    # @return [Array<Hash>] messages shaped as `{role:, content:}`
+    def slice_from(context, task)
+      context.slice_for(name, task)
+    end
+
     # Sends a context slice to the LLM and returns its text response.
     #
     # @param context_slice [Array<Hash>] messages formatted as `{role:, content:}`,
