@@ -13,6 +13,7 @@ conversation that produced it is gone, and so a later change can say
 | [0002](0002-route-by-keyword-matching-in-the-mvp.md) | Route messages by keyword matching in the MVP | Accepted |
 | [0003](0003-cap-context-slices-by-turn-count.md) | Cap context slices by turn count, folding older turns into a summary | Accepted |
 | [0004](0004-call-the-api-through-the-official-ruby-sdk.md) | Call the Anthropic API through the official Ruby SDK | Accepted |
+| [0005](0005-record-each-exchange-atomically.md) | Record each exchange atomically, so a conversation can be shared across threads | Accepted |
 
 ## When to write one
 
