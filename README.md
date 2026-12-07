@@ -63,8 +63,10 @@ result = orchestrator.handle("What is the capital of France?")
 
 Under the hood, on every call:
 
-1. `Chorus::Router#route` picks the agent (`:coder` or `:research`) based on
-   keywords in the message.
+1. The router picks the agent (`:coder` or `:research`): by keywords in the
+   message (`Chorus::Router`, the default), or by asking a small model if
+   you opt in (`Chorus::LLMRouter`, see
+   [Routing with a model](#routing-with-a-model)).
 2. `Chorus::Context#slice_for` builds the relevant context slice for that
    agent.
 3. The agent (`Chorus::Agents::CoderAgent` or `Chorus::Agents::ResearchAgent`)
@@ -124,10 +126,51 @@ useful in tests. The settings:
   connections are retried with exponential backoff before an error is raised.
 - `max_own_turns` (default `5`) and `max_summary_subjects` (default `10`):
   the context limits described above.
+- `router` (default `:keyword`): `:llm` routes each message with a small
+  model instead (see below).
 
 Calls go through Anthropic's official Ruby SDK (the `anthropic` gem), so
 credentials can also come from `ANTHROPIC_AUTH_TOKEN` or an `ant auth login`
 profile, not only `ANTHROPIC_API_KEY`.
+
+### Routing with a model
+
+The default router matches keywords. It's free and instant, but it can't
+tell "how does this function work?" from "how does the economy function?",
+and it sends anything without a coding word to `:research`. You can opt in
+to `Chorus::LLMRouter`, which asks **Claude Haiku 5.5** which agent should
+answer:
+
+```ruby
+Chorus.configure do |config|
+  config.router = :llm
+end
+```
+
+- **Cost:** one extra, small API call per message (a few hundred tokens
+  at Haiku prices), made before the agent's own call.
+- **Follow-ups:** the router is told which agent answered the previous turn,
+  so "now add tests for it" stays with the coder.
+- **Failures:** if the routing call fails, the message is routed by keyword
+  instead of raising. That covers an API error after one retry, a refusal,
+  or an answer that names no agent. Pass `on_fallback:` to hear about it:
+
+  ```ruby
+  router = Chorus::LLMRouter.new(on_fallback: ->(error) { warn "Routed by keyword: #{error.message}" })
+  orchestrator = Chorus::Orchestrator.new(router: router)
+  ```
+
+- **Custom agents:** the router shows the model one line per agent, from
+  each agent's `description`. With `config.router = :llm`, an orchestrator
+  builds its router from its own agents, so give custom agents a
+  description. To build the router yourself, pass
+  `Chorus::LLMRouter.new(agents: { writer: "Drafts prose." })`, and, for
+  another model, `client: Chorus::Client.new(model: ..., fallbacks: false)`.
+
+Any object with `route(message)` can be a router. If its `route` also
+accepts `previous_agent:`, it receives the agent that answered the last
+turn. [ADR 0006](docs/adr/0006-route-with-a-small-model-as-an-opt-in.md)
+explains the design.
 
 ### When a call fails
 
@@ -226,13 +269,15 @@ lib/chorus/
 ├── agents/
 │   ├── coder_agent.rb      # :coder — code, debugging, explaining code
 │   └── research_agent.rb   # :research — research, synthesis, factual Q&A
+├── configuration.rb        # Chorus.configure: app-wide defaults
 ├── context.rb              # full history + slice_for (the core of the concept)
-├── router.rb               # route(message) -> :coder | :research
+├── router.rb               # default router: keyword matching, no API call
+├── llm_router.rb           # opt-in router: asks a small model which agent
 └── orchestrator.rb         # entry point: handle(user_message)
 ```
 
 The reasoning behind the main design choices (why slicing instead of
-replay, why keyword routing for now, how slices are kept bounded) is
+replay, how messages are routed, how slices are kept bounded) is
 recorded in [`docs/adr/`](docs/adr/README.md).
 
 ## CI/CD
@@ -288,8 +333,6 @@ release-please needs [Conventional Commits](https://www.conventionalcommits.org/
 This version proves the concept with a minimal but complete foundation. It
 intentionally does not include:
 
-- **LLM-based router** — routing is currently keyword matching, not a call to
-  a classification model.
 - **Persistent long-term memory** — all state lives in the Ruby process's
   memory; nothing is saved to disk or a database.
 - **More than 2 agents** — only `CoderAgent` and `ResearchAgent` exist.
