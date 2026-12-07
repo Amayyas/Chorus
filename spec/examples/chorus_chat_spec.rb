@@ -1,17 +1,23 @@
 # frozen_string_literal: true
 
 require "rack/test"
+require "tmpdir"
 require_relative "../../examples/sinatra/app"
 
 # Keeps examples/sinatra working: drives the app through Rack, with a stub
-# client in place of the API.
+# client in place of the API and conversations saved to a temporary
+# directory, as config.ru does for real.
 RSpec.describe ChorusChat do
   include Rack::Test::Methods
 
   let(:client) { instance_double(Chorus::Client) }
-  let(:app) { described_class.new(conversations: ChorusChat::Conversations.new(client)) }
+  let(:app) { described_class.new(client: client) }
+  let(:tmpdir) { Dir.mktmpdir("chorus-chat") }
+
+  after { FileUtils.rm_rf(tmpdir) }
 
   before do
+    Chorus.configure { |config| config.store = Chorus::Stores::FileStore.new(tmpdir) }
     # In development Sinatra only answers requests for localhost; Rack::Test
     # defaults to example.org.
     header "Host", "localhost"
@@ -74,11 +80,35 @@ RSpec.describe ChorusChat do
     )
   end
 
-  it "answers 404 for an unknown conversation" do
-    send_message("nope", "Hello")
+  # Each request builds its own orchestrator, so the second message can only
+  # see the first through the store: exactly what survives a restart.
+  it "saves each conversation, so later requests continue it" do
+    id = start_conversation
+    send_message(id, "There's a bug in my sort function")
+    send_message(id, "Now add tests for the code")
 
-    expect(last_response.status).to eq(404)
-    expect(json["error"]).to eq("No conversation nope")
+    expect(client).to have_received(:chat).with(
+      system_prompt: anything,
+      messages: [
+        { role: "user", content: "There's a bug in my sort function" },
+        { role: "assistant", content: "Answer to: There's a bug in my sort function" },
+        { role: "user", content: "Now add tests for the code" }
+      ]
+    )
+    expect(File.readlines(File.join(tmpdir, "#{id}.jsonl")).size).to eq(2)
+  end
+
+  it "lists no messages for a conversation with none yet" do
+    get "/conversations/#{start_conversation}"
+
+    expect(json["messages"]).to eq([])
+  end
+
+  it "answers 400 for a conversation id that isn't valid" do
+    send_message("bad.id", "Hello")
+
+    expect(last_response.status).to eq(400)
+    expect(json["error"]).to include("Conversation ids are")
   end
 
   it "answers 400 when the body is not valid JSON" do

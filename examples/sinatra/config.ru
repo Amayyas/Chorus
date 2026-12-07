@@ -8,6 +8,10 @@ require_relative "app"
 Chorus.configure do |config|
   # Someone is waiting on each request, so trade some depth for speed.
   config.effort = "low"
+
+  # Save conversations as JSON Lines files, so they survive restarts and
+  # every Puma worker (`puma -w`) sees them.
+  config.store = Chorus::Stores::FileStore.new(ENV.fetch("CHORUS_CONVERSATIONS_DIR", "conversations"))
 end
 
 run ChorusChat.new
