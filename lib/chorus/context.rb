@@ -149,7 +149,41 @@ module Chorus
       @lock.synchronize { build_slice(agent_name, task) }
     end
 
+    # The memory agent's view (ADR 0009): instead of a slice, a readable
+    # transcript of the last `max_turns` exchanges in full (each a user
+    # message and whatever was recorded after it), older ones only counted,
+    # then the question. Sent as one user message, so every line keeps its
+    # speaker and no agent's answer reads as the memory agent's own.
+    #
+    # @param task [String] the user's question
+    # @param max_turns [Integer] exchanges shown in full
+    # @return [Array<Hash>] one `{role: "user", content:}` message
+    def transcript_for(task, max_turns:)
+      exchanges = @lock.synchronize { @messages.slice_before { |message| message.role == :user }.to_a }
+      transcript = transcript_lines(exchanges, max_turns).join("\n\n")
+
+      [{ role: "user", content: "<transcript>\n#{transcript}\n</transcript>\n\n<question>\n#{task}\n</question>" }]
+    end
+
     private
+
+    # The last `max_turns` exchanges, one line per message, after a count of
+    # the older ones.
+    def transcript_lines(exchanges, max_turns)
+      return ["(nothing has been said yet)"] if exchanges.empty?
+
+      recent = exchanges.last(max_turns)
+      omitted = exchanges.size - recent.size
+      lines = recent.flatten.map { |message| "#{speaker(message)}: #{message.content}" }
+      lines.unshift("(#{omitted} earlier exchange#{'s' unless omitted == 1} omitted)") if omitted.positive?
+      lines
+    end
+
+    def speaker(message)
+      return "User" if message.role == :user
+
+      message.agent ? message.agent.to_s : "Assistant"
+    end
 
     # Saves `messages` (one `append`, so all or none) and only then adds them
     # to the in-memory history, all under the lock: a failed save records

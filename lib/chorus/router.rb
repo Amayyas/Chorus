@@ -19,6 +19,12 @@ module Chorus
     # those apart.
     WEB_KEYWORDS = %w[latest news today tonight yesterday tomorrow currently recent recently].freeze
 
+    # Words that, when present in a message, point back at the conversation
+    # itself (ADR 0009). Checked after CODER_KEYWORDS and before
+    # WEB_KEYWORDS: "fix the bug I mentioned earlier" is still a coding task,
+    # and "what was the latest thing I asked?" is about the conversation.
+    MEMORY_KEYWORDS = %w[remember recall earlier previously forgot forget].freeze
+
     DEFAULT_AGENT = :research
 
     # @param message [String] the raw user message
@@ -26,7 +32,7 @@ module Chorus
     #   turn. Accepted for the shared router interface, but not used: a
     #   keyword match says nothing about whether a message is a follow-up.
     # @return [Symbol] the agent name that should handle this message
-    #   (:coder, :web or :research)
+    #   (:coder, :memory, :web or :research)
     def route(message, previous_agent: nil) # rubocop:disable Lint/UnusedMethodArgument
       # Whole words, not substrings: `include?` would match "class" inside
       # "classical" or "news" inside "renews". Matching stays imperfect:
@@ -34,6 +40,7 @@ module Chorus
       # functions"); Chorus::LLMRouter exists for that.
       words = message.downcase.scan(/\w+/)
       return :coder if CODER_KEYWORDS.intersect?(words)
+      return :memory if MEMORY_KEYWORDS.intersect?(words)
       return :web if WEB_KEYWORDS.intersect?(words)
 
       DEFAULT_AGENT
