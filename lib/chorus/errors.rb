@@ -92,10 +92,12 @@ module Chorus
     end
   end
 
-  # Raised when the answer was cut off before it finished: it hit `max_tokens`
-  # or ran out of context window.
+  # Raised when the answer was cut off before it finished: it hit `max_tokens`,
+  # ran out of context window, or a server-side tool was still paused after
+  # Client::MAX_RESUMES resumes.
   class TruncatedResponseError < ResponseError
-    # @param stop_reason [String] "max_tokens" or "model_context_window_exceeded"
+    # @param stop_reason [String] "max_tokens", "model_context_window_exceeded"
+    #   or "pause_turn"
     # @param partial_text [String]
     def initialize(stop_reason:, partial_text:)
       super("The response was cut off before it finished (#{stop_reason})",

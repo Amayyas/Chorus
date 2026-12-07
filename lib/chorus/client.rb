@@ -41,8 +41,13 @@ module Chorus
     # (max_retries + 1) times this before failing.
     DEFAULT_TIMEOUT = Anthropic::Client::DEFAULT_TIMEOUT_IN_SECONDS
 
+    # How many times `chat` re-sends a turn that a server-side tool paused
+    # (stop_reason "pause_turn") before giving up. See ADR 0007.
+    MAX_RESUMES = 5
+
     # Stop reasons that mean the answer was cut off rather than finished.
-    TRUNCATION_STOP_REASONS = %i[max_tokens model_context_window_exceeded].freeze
+    # "pause_turn" only counts once MAX_RESUMES resumes have been used up.
+    TRUNCATION_STOP_REASONS = %i[max_tokens model_context_window_exceeded pause_turn].freeze
 
     # SDK exception => Chorus error class, checked in order (first match wins).
     # Anything else becomes a plain Chorus::APIError.
@@ -97,18 +102,49 @@ module Chorus
     # @param output_schema [Hash, nil] a JSON schema the answer must follow
     #   (structured outputs, `output_config.format`). The answer is then a
     #   JSON document as a String, guaranteed to parse and match the schema.
+    # @param tools [Array<Hash>, nil] tool definitions, sent as is, e.g. the
+    #   server-side `{type: "web_search_20260318", name: "web_search"}`. A
+    #   turn the server pauses mid-tool is resumed automatically.
     # @return [String] the text of Claude's response.
     # @raise [Chorus::APIError] if the call fails (after the SDK's retries)
     # @raise [Chorus::RefusalError] if the model declined the request
     # @raise [Chorus::TruncatedResponseError] if the answer was cut off
-    def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS, output_schema: nil)
-      message = create_message(request_params(system_prompt, messages, max_tokens, output_schema))
-      text = extract_text(message)
+    def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS, output_schema: nil, tools: nil)
+      params = request_params(system_prompt, messages, max_tokens, output_schema)
+      params[:tools] = tools if tools
+      message, text = complete(params)
       check_stop_reason(message, text)
       text
     end
 
     private
+
+    # Sends the request, then keeps resuming while a server-side tool has
+    # paused the turn (stop_reason "pause_turn"), at most MAX_RESUMES times.
+    # Each resume sends the paused response back unchanged as an assistant
+    # turn, plus the last container id received, as the API requires.
+    #
+    # @return [Array(BetaMessage, String)] the last response, and the text of
+    #   every response in the chain, joined in order
+    def complete(params)
+      message = create_message(params)
+      text = extract_text(message)
+      MAX_RESUMES.times do
+        break unless message.stop_reason == :pause_turn
+
+        params = resume_params(params, message)
+        message = create_message(params)
+        text += extract_text(message)
+      end
+      [message, text]
+    end
+
+    # A response may come without a container; the last id received stays.
+    def resume_params(params, paused)
+      resumed = params.merge(messages: [*params[:messages], { role: "assistant", content: paused.content }])
+      resumed[:container] = paused.container.id if paused.container
+      resumed
+    end
 
     def create_message(params)
       @anthropic.beta.messages.create(**params)
