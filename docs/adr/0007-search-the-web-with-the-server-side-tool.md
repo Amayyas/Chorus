@@ -39,11 +39,14 @@ This is the first agent that uses a tool, which raises three questions
   Its system prompt asks for the sources' URLs in the answer text, because
   citations themselves aren't kept (see below).
 - **Routing.**
-  - The keyword `Router` gets `WEB_KEYWORDS`: words that signal a need for
-    current information, such as `latest`, `news`, `today`, `price` and
-    `weather`. Coding keywords are checked first, so no message that went
-    to `:coder` before changes agent. Only messages that went to `:research`
-    can move to `:web`.
+  - The keyword `Router` gets `WEB_KEYWORDS`: words about *time* that
+    signal a need for current information, such as `latest`, `news`,
+    `today` and `recently`. Topic words like `weather` or `price` are left
+    out, because they also appear in timeless questions ("weather vs.
+    climate", "price elasticity"). The LLM router can tell those apart.
+    Coding keywords are checked first, so no message that went to `:coder`
+    before changes agent. Only messages that went to `:research` can move
+    to `:web`.
   - `LLMRouter` (ADR 0006) picks it from its `DESCRIPTION`, like any agent.
 - **`Client#chat(tools:)`** passes tool definitions through unchanged.
   `Agent` gains an optional `tools`, which `Agent#call` sends only when it
