@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/Amayyas/Chorus/compare/v0.8.0...v0.9.0) (2026-12-07)
+
+
+### Features
+
+* save conversations through a store, starting with JSON Lines files ([a0ebad4](https://github.com/Amayyas/Chorus/commit/a0ebad42ce590e15f56106f93ec27bd508cda984)), closes [#18](https://github.com/Amayyas/Chorus/issues/18)
+
 ## [0.8.0](https://github.com/Amayyas/Chorus/compare/v0.7.0...v0.8.0) (2026-12-07)
 
 
