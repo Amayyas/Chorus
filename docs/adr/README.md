@@ -16,6 +16,7 @@ conversation that produced it is gone, and so a later change can say
 | [0005](0005-record-each-exchange-atomically.md) | Record each exchange atomically, so a conversation can be shared across threads | Accepted |
 | [0006](0006-route-with-a-small-model-as-an-opt-in.md) | Offer an opt-in router that classifies messages with a small model | Accepted |
 | [0007](0007-search-the-web-with-the-server-side-tool.md) | Add a default web search agent that uses Anthropic's server-side tool | Accepted |
+| [0008](0008-persist-conversations-through-a-store.md) | Persist conversations through a pluggable store, starting with JSON Lines files | Accepted |
 
 ## When to write one
 
