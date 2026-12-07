@@ -40,33 +40,38 @@ Errors come back as JSON, as `{"error": "..."}`:
 
 | Status | When |
 |--------|------|
-| 400 | The body isn't JSON like `{"message": "..."}` |
-| 404 | No conversation with that id |
+| 400 | The body isn't JSON like `{"message": "..."}`, or the conversation id isn't 1–128 letters, digits, `_` or `-` |
 | 422 | The model declined or was cut off (`stop_reason` says which). Nothing was recorded, so the message can be rephrased or retried. |
 | 503 | Still rate limited, overloaded or unreachable after the retries. Try again later. |
 | 502 | Any other API error |
 
 ## How it's put together
 
-- [config.ru](config.ru) sets app-wide defaults with `Chorus.configure` and
-  starts the app.
+- [config.ru](config.ru) sets app-wide defaults with `Chorus.configure`,
+  including a `FileStore` that saves conversations as JSON Lines files in
+  `conversations/` (`CHORUS_CONVERSATIONS_DIR` to change it), and starts
+  the app.
 - [app.rb](app.rb) creates **one `Chorus::Client`** for the whole process,
-  shared by every thread, and **one `Chorus::Orchestrator` per
-  conversation**, kept in memory behind a lock. Two requests on the same
-  conversation can run at the same time: both are answered, and their
-  exchanges are recorded without getting mixed up. Neither sees the other,
-  though. See "Using Chorus from several threads" in the main README.
+  shared by every thread. Each request builds its own
+  `Chorus::Orchestrator` for its conversation: it loads what has been saved
+  so far, with one small file read, and saves the new exchange once the
+  agent has answered.
 
-Conversations are lost when the server restarts, and they aren't shared
-between Puma workers (`puma -w`): each worker process has its own memory.
-Persistent storage is tracked in issue #18.
+Conversations therefore survive restarts and are shared by every Puma
+worker (`puma -w`) on the machine. `POST /conversations` just hands out a
+fresh id: nothing is saved until the first message, and reading a
+conversation that has no messages returns an empty list. Two requests on
+the same conversation at the same time are both answered and both saved
+whole, but neither sees the other. See "Using Chorus from several threads"
+and "Saving conversations" in the main README.
 
 ## The same thing in Rails
 
-- `Chorus.configure` goes in `config/initializers/chorus.rb`, along with
-  the shared client (e.g. `CHORUS_CLIENT = Chorus::Client.new`).
-- The `Conversations` store from `app.rb` works as is. Create one per
-  process in the initializer. `Rails.cache` and the session can't hold an
-  orchestrator, because it isn't serializable.
-- A controller action does what the `/messages` route does: look up the
-  conversation, call `handle`, and render the result or the error as JSON.
+- `Chorus.configure`, including `config.store`, goes in
+  `config/initializers/chorus.rb`, along with the shared client (e.g.
+  `CHORUS_CLIENT = Chorus::Client.new`). Point the `FileStore` at a
+  directory every app server can reach, such as `Rails.root.join("storage",
+  "conversations")`.
+- A controller action does what the `/messages` route does: build
+  `Chorus::Orchestrator.new(client: CHORUS_CLIENT, conversation_id: params[:id])`,
+  call `handle`, and render the result or the error as JSON.

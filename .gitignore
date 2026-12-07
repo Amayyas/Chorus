@@ -8,3 +8,4 @@
 # Original planning prompt — not part of the shipped project
 /chorus_mvp_prompt.md
 /examples/sinatra/Gemfile.lock
+/examples/sinatra/conversations/
