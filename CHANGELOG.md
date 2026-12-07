@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/Amayyas/Chorus/compare/v0.3.1...v0.3.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* raise on refused or cut-off responses instead of returning them as answers ([5328e16](https://github.com/Amayyas/Chorus/commit/5328e16493eac134984b729c688746817964b311))
+* record a turn in the context only after the agent answers ([42c9a77](https://github.com/Amayyas/Chorus/commit/42c9a7727512f5954b3730ed0bf1f20254edcaec)), closes [#55](https://github.com/Amayyas/Chorus/issues/55)
+
 ## [0.3.1](https://github.com/Amayyas/Chorus/compare/v0.3.0...v0.3.1) (2026-12-07)
 
 
