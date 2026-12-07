@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/Amayyas/Chorus/compare/v0.3.0...v0.3.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* return every text block of a response, not just the first ([3d7038b](https://github.com/Amayyas/Chorus/commit/3d7038bd78d68af835889dfb9403a2a61650127c)), closes [#8](https://github.com/Amayyas/Chorus/issues/8)
+
 ## [0.3.0](https://github.com/Amayyas/Chorus/compare/v0.2.1...v0.3.0) (2026-12-07)
 
 
