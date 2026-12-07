@@ -4,7 +4,7 @@ RSpec.describe Chorus::Configuration do
   it "starts every setting at the built-in default" do
     expect(described_class.new).to have_attributes(
       api_key: nil, model: "claude-opus-5-5", effort: "medium", fallbacks: true,
-      max_retries: 2, timeout: 600.0, max_own_turns: 5, max_summary_subjects: 10
+      max_retries: 2, timeout: 600.0, max_own_turns: 5, max_summary_subjects: 10, router: :keyword
     )
   end
 

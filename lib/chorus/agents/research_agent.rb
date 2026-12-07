@@ -12,10 +12,14 @@ module Chorus
         Be concise and cite the reasoning behind your answer when useful.
       PROMPT
 
+      # What Chorus::LLMRouter's model reads when choosing an agent.
+      DESCRIPTION = "Answers factual, explanatory and general-knowledge questions that aren't about code."
+
       def initialize(client:)
         super
         @name = :research
         @system_prompt = SYSTEM_PROMPT
+        @description = DESCRIPTION
       end
     end
   end

@@ -13,6 +13,10 @@ RSpec.describe Chorus::Agents::ResearchAgent do
     expect(agent.system_prompt).to include("research")
   end
 
+  it "describes what it handles, for the LLM router" do
+    expect(agent.description).to eq(described_class::DESCRIPTION).and include("questions")
+  end
+
   describe "#call" do
     it "delegates to the client with its own system prompt and the given context slice" do
       context_slice = [{ role: "user", content: "What is the capital of France?" }]

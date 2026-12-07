@@ -96,6 +96,29 @@ RSpec.describe Chorus::Context do
     end
   end
 
+  describe "#last_agent" do
+    it "is nil before any agent has answered" do
+      context.add_message(role: :user, content: "Hello")
+
+      expect(context.last_agent).to be_nil
+    end
+
+    it "is the agent that answered the most recent turn" do
+      context.record_turn(user_message: "Fix this bug", response: "Fixed", agent: :coder)
+      context.record_turn(user_message: "What is Ruby?", response: "A language", agent: :research)
+      context.add_message(role: :user, content: "And Python?")
+
+      expect(context.last_agent).to eq(:research)
+    end
+
+    it "skips assistant messages recorded without an agent" do
+      context.record_turn(user_message: "Fix this bug", response: "Fixed", agent: :coder)
+      context.add_message(role: :assistant, content: "(system note)")
+
+      expect(context.last_agent).to eq(:coder)
+    end
+  end
+
   describe "#record_turn" do
     it "appends the user message and the agent's reply as an adjacent pair" do
       context.record_turn(user_message: "Write a sort function", response: "Here it is", agent: :coder)

@@ -21,6 +21,10 @@ RSpec.describe Chorus::Router do
     end
   end
 
+  it "accepts the previous agent but routes on the message alone" do
+    expect(router.route("What is the capital of France?", previous_agent: :coder)).to eq(:research)
+  end
+
   it "is case-insensitive when matching keywords" do
     expect(router.route("THERE IS A BUG HERE")).to eq(:coder)
   end

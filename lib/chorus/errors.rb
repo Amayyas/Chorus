@@ -44,6 +44,11 @@ module Chorus
   # No response: the connection failed or timed out, even after the retries.
   class ConnectionError < APIError; end
 
+  # Chorus::LLMRouter's model answered with something that isn't one of the
+  # agent names. Never raised to the caller: the router falls back to keyword
+  # routing and passes this to its `on_fallback` callback.
+  class RoutingError < StandardError; end
+
   # Raised when the API call succeeded (HTTP 200) but did not produce a
   # complete answer. Rescue this to handle every such case at once.
   class ResponseError < StandardError

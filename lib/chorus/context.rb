@@ -83,6 +83,13 @@ module Chorus
       @lock.synchronize { @messages << message }
     end
 
+    # @return [Symbol, nil] the agent that answered the most recent recorded
+    #   turn, or nil if no agent has answered yet. Routers use it to keep a
+    #   follow-up ("now add tests for it") with the agent it follows up on.
+    def last_agent
+      @lock.synchronize { @messages.reverse_each.find { |message| message.role == :assistant && message.agent }&.agent }
+    end
+
     # @return [Array<Message>] the complete, unfiltered history — for debugging/logging only.
     def full_history
       @lock.synchronize { @messages.dup }

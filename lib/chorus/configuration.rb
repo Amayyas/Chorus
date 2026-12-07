@@ -38,6 +38,10 @@ module Chorus
     # @return [Integer] how many subjects each summary line lists at most
     attr_accessor :max_summary_subjects
 
+    # @return [Symbol] which router a default Orchestrator uses: :keyword
+    #   (Chorus::Router, no API call) or :llm (Chorus::LLMRouter, see ADR 0006)
+    attr_accessor :router
+
     def initialize
       @api_key = nil
       @model = Client::DEFAULT_MODEL
@@ -47,6 +51,7 @@ module Chorus
       @timeout = Client::DEFAULT_TIMEOUT
       @max_own_turns = Context::DEFAULT_MAX_OWN_TURNS
       @max_summary_subjects = Context::DEFAULT_MAX_SUMMARY_SUBJECTS
+      @router = :keyword
     end
   end
 
