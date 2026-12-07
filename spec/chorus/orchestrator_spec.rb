@@ -22,6 +22,13 @@ RSpec.describe Chorus::Orchestrator do
     expect(result).to eq(agent: :coder, response: "mocked response")
   end
 
+  it "routes a question about current events to the web search agent" do
+    result = orchestrator.handle("What's the latest news on the Mars mission?")
+
+    expect(result).to eq(agent: :web, response: "mocked response")
+    expect(client).to have_received(:chat).with(hash_including(tools: [hash_including(name: "web_search")]))
+  end
+
   it "routes a research task to the research agent and returns its response" do
     result = orchestrator.handle("What is the capital of France?")
 

@@ -1,0 +1,38 @@
+# frozen_string_literal: true
+
+RSpec.describe Chorus::Agents::WebSearchAgent do
+  let(:client) { instance_double(Chorus::Client) }
+
+  subject(:agent) { described_class.new(client: client) }
+
+  it "is named :web" do
+    expect(agent.name).to eq(:web)
+  end
+
+  it "has a system prompt that asks it to search and cite its sources" do
+    expect(agent.system_prompt).to include("searching the web").and include("URLs of the sources")
+  end
+
+  it "describes what it handles, for the LLM router" do
+    expect(agent.description).to eq(described_class::DESCRIPTION).and include("current")
+  end
+
+  it "declares the server-side web search tool, capped at 5 searches per message" do
+    expect(agent.tools).to eq([{ type: "web_search_20260318", name: "web_search", max_uses: 5 }])
+  end
+
+  it "accepts a different search cap" do
+    expect(described_class.new(client: client, max_searches: 2).tools.first[:max_uses]).to eq(2)
+  end
+
+  describe "#call" do
+    it "sends its tools along with its system prompt and the context slice" do
+      context_slice = [{ role: "user", content: "What's the latest Ruby release?" }]
+      allow(client).to receive(:chat)
+        .with(system_prompt: agent.system_prompt, messages: context_slice, tools: agent.tools)
+        .and_return("Ruby 3.5, released in December. Source: https://www.ruby-lang.org")
+
+      expect(agent.call(context_slice)).to include("Ruby 3.5")
+    end
+  end
+end

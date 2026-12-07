@@ -5,6 +5,7 @@ require_relative "router"
 require_relative "llm_router"
 require_relative "agents/coder_agent"
 require_relative "agents/research_agent"
+require_relative "agents/web_search_agent"
 
 module Chorus
   # Main entry point of Chorus. Ties together the Router, Context and Agents:
@@ -85,7 +86,8 @@ module Chorus
     def default_agents
       {
         coder: Chorus::Agents::CoderAgent.new(client: @client),
-        research: Chorus::Agents::ResearchAgent.new(client: @client)
+        research: Chorus::Agents::ResearchAgent.new(client: @client),
+        web: Chorus::Agents::WebSearchAgent.new(client: @client)
       }
     end
   end
