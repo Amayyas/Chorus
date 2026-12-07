@@ -15,6 +15,9 @@ MESSAGES = [
   "What is the capital of France?",
   "Can you write a function that checks if a string is a palindrome?",
   "Can you explain briefly why the sky is blue?",
+  # Routed to the web search agent: searches the web (a few searches, billed
+  # per search) and answers with its sources.
+  "What's the latest stable Ruby release, and when did it come out?",
   "I'm getting an exception when I call my palindrome function on an empty string — why?"
 ].freeze
 
