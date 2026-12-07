@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0](https://github.com/Amayyas/Chorus/compare/v0.3.2...v0.4.0) (2026-12-07)
+
+
+### Features
+
+* default to Claude Opus 5.5 with an explicit effort setting ([398b67f](https://github.com/Amayyas/Chorus/commit/398b67f8f53760bece83b1b74da10139f708ab2e)), closes [#53](https://github.com/Amayyas/Chorus/issues/53)
+* retry refused requests on a fallback model server-side ([b1fafe8](https://github.com/Amayyas/Chorus/commit/b1fafe8e0960bb1bd6b63d7789d53a11d8fbde7f))
+* send Anthropic API version 2026-10-21 ([c99af65](https://github.com/Amayyas/Chorus/commit/c99af65cf0d3b8e6b7921e64e0e3546e2fc6e8a2)), closes [#54](https://github.com/Amayyas/Chorus/issues/54)
+
+
+### Bug Fixes
+
+* wait up to 10 minutes for a response instead of Net::HTTP's 60 s ([a084ba1](https://github.com/Amayyas/Chorus/commit/a084ba18bbba3cbfe4aedd179286b17864e1b69d))
+
 ## [0.3.2](https://github.com/Amayyas/Chorus/compare/v0.3.1...v0.3.2) (2026-12-07)
 
 
