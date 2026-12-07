@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Amayyas/Chorus/compare/v0.2.1...v0.3.0) (2026-12-07)
+
+
+### Features
+
+* keep context slices bounded in long conversations ([db726e7](https://github.com/Amayyas/Chorus/commit/db726e73c953ca16100dd59f00f1940b630d427e)), closes [#4](https://github.com/Amayyas/Chorus/issues/4)
+
 ## [0.2.1](https://github.com/Amayyas/Chorus/compare/v0.2.0...v0.2.1) (2026-08-03)
 
 
