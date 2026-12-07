@@ -94,12 +94,15 @@ module Chorus
     # @param system_prompt [String] the system prompt describing the agent's role.
     # @param messages [Array<Hash>] conversation turns, each `{role:, content:}`.
     # @param max_tokens [Integer] maximum tokens to generate.
+    # @param output_schema [Hash, nil] a JSON schema the answer must follow
+    #   (structured outputs, `output_config.format`). The answer is then a
+    #   JSON document as a String, guaranteed to parse and match the schema.
     # @return [String] the text of Claude's response.
     # @raise [Chorus::APIError] if the call fails (after the SDK's retries)
     # @raise [Chorus::RefusalError] if the model declined the request
     # @raise [Chorus::TruncatedResponseError] if the answer was cut off
-    def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS)
-      message = create_message(system_prompt, messages, max_tokens)
+    def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS, output_schema: nil)
+      message = create_message(request_params(system_prompt, messages, max_tokens, output_schema))
       text = extract_text(message)
       check_stop_reason(message, text)
       text
@@ -107,20 +110,29 @@ module Chorus
 
     private
 
-    def create_message(system_prompt, messages, max_tokens)
-      @anthropic.beta.messages.create(**request_params(system_prompt, messages, max_tokens))
+    def create_message(params)
+      @anthropic.beta.messages.create(**params)
     rescue Anthropic::Errors::APIError => e
       raise translate_error(e)
     end
 
-    def request_params(system_prompt, messages, max_tokens)
+    def request_params(system_prompt, messages, max_tokens, output_schema)
       params = { model: @model, max_tokens: max_tokens, system_: system_prompt, messages: messages }
-      params[:output_config] = { effort: @effort } if @effort
+      output_config = output_config_for(output_schema)
+      params[:output_config] = output_config unless output_config.empty?
       if @fallbacks
         params[:fallbacks] = :default
         params[:betas] = [FALLBACK_BETA]
       end
       params
+    end
+
+    # `format_` is the SDK's name for the API's `output_config.format`.
+    def output_config_for(output_schema)
+      config = {}
+      config[:effort] = @effort if @effort
+      config[:format_] = { type: :json_schema, schema: output_schema } if output_schema
+      config
     end
 
     # A 200 response isn't necessarily a complete answer. Refusals and cut-off
