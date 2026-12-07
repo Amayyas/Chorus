@@ -132,10 +132,53 @@ useful in tests. The settings:
   the context limits described above.
 - `router` (default `:keyword`): `:llm` routes each message with a small
   model instead (see below).
+- `store` (default `nil`): where conversations are saved (see
+  [Saving conversations](#saving-conversations)).
 
 Calls go through Anthropic's official Ruby SDK (the `anthropic` gem), so
 credentials can also come from `ANTHROPIC_AUTH_TOKEN` or an `ant auth login`
 profile, not only `ANTHROPIC_API_KEY`.
+
+### Saving conversations
+
+By default a conversation lives in its `Context`'s memory and is gone when
+the process exits. To keep it, configure a store and give each
+conversation an id:
+
+```ruby
+Chorus.configure do |config|
+  config.store = Chorus::Stores::FileStore.new("conversations")
+end
+
+orchestrator = Chorus::Orchestrator.new(conversation_id: "6f1c2e0a")
+orchestrator.handle("There's a bug in my sort function")
+
+# Later, in another request, another worker, or after a restart:
+orchestrator = Chorus::Orchestrator.new(conversation_id: "6f1c2e0a")
+orchestrator.handle("Now add tests for it") # sees the first exchange
+```
+
+- **`FileStore`** keeps one JSON Lines file per conversation
+  (`conversations/6f1c2e0a.jsonl`). Each exchange is appended as one line,
+  under a file lock, so threads and processes sharing the directory never
+  split or interleave one. Ids are 1–128 letters, digits, `_` or `-`.
+  `delete(id)` removes a conversation.
+- **When it's read and written:** the history is loaded once, when the
+  `Orchestrator` (or `Context.new(conversation_id:)`) is created, and every
+  new exchange is saved as soon as the agent answers. In a server with
+  several processes, build an orchestrator for each request (it's one file
+  read), so each request sees what every process has saved.
+- **If saving fails** (a full disk, say), `handle` raises and nothing is
+  recorded, as for any other failed turn.
+- **Any object with `load(id)` and `append(id, messages)` can be a store**,
+  e.g. one backed by your database. `append` must save all the messages
+  it's given, or none of them.
+
+Files grow with each exchange and are never compacted. The slice sent to
+the model stays bounded, but loading reads the whole file, so long-running
+apps may want to `delete` old conversations.
+[ADR 0008](docs/adr/0008-persist-conversations-through-a-store.md) explains
+the design.
 
 ### Searching the web
 
@@ -309,6 +352,9 @@ lib/chorus/
 │   └── web_search_agent.rb # :web — current information, via server-side web search
 ├── configuration.rb        # Chorus.configure: app-wide defaults
 ├── context.rb              # full history + slice_for (the core of the concept)
+├── stores/
+│   ├── file_store.rb       # saves conversations as JSON Lines files
+│   └── message_format.rb   # how messages are written to and read from a store
 ├── router.rb               # default router: keyword matching, no API call
 ├── llm_router.rb           # opt-in router: asks a small model which agent
 └── orchestrator.rb         # entry point: handle(user_message)
@@ -371,8 +417,6 @@ release-please needs [Conventional Commits](https://www.conventionalcommits.org/
 This version proves the concept with a minimal but complete foundation. It
 intentionally does not include:
 
-- **Persistent long-term memory** — all state lives in the Ruby process's
-  memory; nothing is saved to disk or a database.
 - **Explicit agent handoff** — an agent cannot delegate to another mid-response;
   each message is handled by a single agent from start to finish.
 - **LLM-generated summaries** — the other-agents summary in `slice_for` is a
