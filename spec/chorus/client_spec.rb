@@ -5,19 +5,23 @@ RSpec.describe Chorus::Client do
 
   # Every Net::HTTP::Post that `chat` sends, for asserting on headers/body.
   let(:sent_requests) { [] }
+  let(:http) { instance_double(Net::HTTP, :use_ssl= => true, :read_timeout= => nil) }
 
   # Stubs the HTTP round-trip so `chat` sees `body` as the API's JSON
   # response, and records the outgoing request in `sent_requests`.
   def stub_response(body)
-    response = Net::HTTPOK.new("1.1", "200", "OK")
-    allow(response).to receive(:body).and_return(JSON.generate(body))
-
-    http = instance_double(Net::HTTP, :use_ssl= => true)
+    response = api_response(body)
     allow(http).to receive(:request) do |request|
       sent_requests << request
       response
     end
     allow(Net::HTTP).to receive(:new).and_return(http)
+  end
+
+  def api_response(body)
+    Net::HTTPOK.new("1.1", "200", "OK").tap do |response|
+      allow(response).to receive(:body).and_return(JSON.generate(body))
+    end
   end
 
   def sent_body
@@ -90,6 +94,12 @@ RSpec.describe Chorus::Client do
 
   describe "the request #chat sends" do
     before { stub_response_content([{ type: "text", text: "ok" }]) }
+
+    it "waits up to 10 minutes for the response" do
+      chat
+
+      expect(http).to have_received(:read_timeout=).with(600)
+    end
 
     it "uses Anthropic API version 2026-10-21" do
       chat

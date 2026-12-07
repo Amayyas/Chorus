@@ -80,6 +80,11 @@ module Chorus
     DEFAULT_MODEL = "claude-opus-4-8"
     DEFAULT_MAX_TOKENS = 4096
 
+    # Seconds to wait for the response. Net::HTTP's default (60) is too short
+    # for a model that thinks before answering; this matches the 10-minute
+    # default of Anthropic's official SDKs. Retries/backoff are #6.
+    READ_TIMEOUT = 600
+
     # Stop reasons that mean the answer was cut off rather than finished.
     TRUNCATION_STOP_REASONS = %w[max_tokens model_context_window_exceeded].freeze
 
@@ -114,6 +119,7 @@ module Chorus
       uri = URI(API_URL)
       http = Net::HTTP.new(uri.host, uri.port)
       http.use_ssl = true
+      http.read_timeout = READ_TIMEOUT
 
       request = build_request(uri, system_prompt: system_prompt, messages: messages, max_tokens: max_tokens)
       response = http.request(request)
