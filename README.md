@@ -135,6 +135,35 @@ rescue Chorus::ResponseError => e
 end
 ```
 
+### Using Chorus from several threads
+
+`Chorus::Client`, `Chorus::Orchestrator` and `Chorus::Context` are safe to
+share across threads, for example in Rails on Puma. The intended setup is
+one `Orchestrator` per conversation, all sharing one `Client`:
+
+```ruby
+CLIENT = Chorus::Client.new # one per process
+
+# then, for each new conversation:
+orchestrator = Chorus::Orchestrator.new(client: CLIENT)
+```
+
+When two messages reach the **same** `Orchestrator` at once, both are
+answered in parallel. Each question and its reply are always recorded
+together, so concurrent messages can't mix them up. They are not ordered,
+though:
+
+- Neither message sees the other: each agent gets the conversation as it
+  stood when its message arrived.
+- Each exchange is recorded when its reply comes back, so `full_history`
+  follows completion order, not arrival order.
+
+If you need strict ordering, send one message at a time per conversation.
+To record an exchange yourself, use `Context#record_turn`. Two separate
+`add_message` calls can be split by another thread.
+[ADR 0005](docs/adr/0005-record-each-exchange-atomically.md) explains the
+trade-offs.
+
 ## Running the tests
 
 ```bash
