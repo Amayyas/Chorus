@@ -119,6 +119,10 @@ lib/chorus/
 └── orchestrator.rb         # entry point: handle(user_message)
 ```
 
+The reasoning behind the main design choices (why slicing instead of
+replay, why keyword routing for now, how slices are kept bounded) is
+recorded in [`docs/adr/`](docs/adr/README.md).
+
 ## CI/CD
 
 ### Continuous integration (`.github/workflows/ci.yml`)

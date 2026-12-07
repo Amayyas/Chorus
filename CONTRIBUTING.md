@@ -74,6 +74,9 @@ fix (e.g. a CI tweak) will trigger a release nobody asked for.
    bundler-audit, gem build). All checks must pass before merge.
 5. If your change affects the public API, update the README's usage
    examples too — README code should always be copy-pasteable and correct.
+6. If your change alters how Chorus works (context slicing, routing,
+   handoff, where state lives), write an
+   [Architecture Decision Record](docs/adr/README.md) first, in its own PR.
 
 ## Code style
 
