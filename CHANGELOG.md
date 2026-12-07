@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/Amayyas/Chorus/compare/v0.9.0...v0.10.0) (2026-12-07)
+
+
+### Features
+
+* add a memory agent that answers from a transcript of the conversation ([3025837](https://github.com/Amayyas/Chorus/commit/30258375f505fab6fa5215ce86a6a98eaf8f54e6)), closes [#10](https://github.com/Amayyas/Chorus/issues/10)
+
 ## [0.9.0](https://github.com/Amayyas/Chorus/compare/v0.8.0...v0.9.0) (2026-12-07)
 
 
