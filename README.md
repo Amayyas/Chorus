@@ -66,15 +66,17 @@ result = orchestrator.handle("What's the latest news on the Mars mission?")
 
 Under the hood, on every call:
 
-1. The router picks the agent (`:coder`, `:research` or `:web`): by keywords in the
+1. The router picks the agent (`:coder`, `:research`, `:web` or `:memory`): by keywords in the
    message (`Chorus::Router`, the default), or by asking a small model if
    you opt in (`Chorus::LLMRouter`, see
    [Routing with a model](#routing-with-a-model)).
 2. `Chorus::Context#slice_for` builds the relevant context slice for that
-   agent.
-3. The agent (`Chorus::Agents::CoderAgent`, `ResearchAgent` or
-   `WebSearchAgent`) sends that slice to the Anthropic API via
-   `Chorus::Client`.
+   agent. The memory agent is the one exception: it reads a transcript of
+   the conversation instead (see
+   [Asking about the conversation](#asking-about-the-conversation)).
+3. The agent (`Chorus::Agents::CoderAgent`, `ResearchAgent`,
+   `WebSearchAgent` or `MemoryAgent`) sends that slice to the Anthropic API
+   via `Chorus::Client`.
 4. The response is recorded in `Chorus::Context`, tagged with the name of the
    agent that produced it.
 
@@ -180,6 +182,37 @@ apps may want to `delete` old conversations.
 [ADR 0008](docs/adr/0008-persist-conversations-through-a-store.md) explains
 the design.
 
+### Asking about the conversation
+
+Every other agent sees only a slice: its own recent exchanges, and
+one-line subjects for the rest. So none of them can answer "what did I ask
+you earlier?" or "what did the coder suggest?". The `:memory` agent can.
+It reads a transcript of the conversation, with who said what, and answers
+from it:
+
+```ruby
+orchestrator.handle("There's a bug in my parser")
+orchestrator.handle("What is the capital of France?")
+orchestrator.handle("What did I ask you about earlier?")
+# => { agent: :memory, response: "You asked about a bug in your parser, then ..." }
+```
+
+- **Routing:** the keyword router sends it messages with `remember`,
+  `recall`, `earlier`, `previously`, `forgot` or `forget`. A coding word
+  still wins ("fix the bug I mentioned earlier" goes to `:coder`), and a
+  memory word wins over a time word.
+- **Cost:** it reads the last 30 exchanges in full, and older ones are only
+  counted. That makes its calls bigger than any other agent's. To read
+  fewer, build the agent yourself with
+  `Chorus::Agents::MemoryAgent.new(client: client, max_turns: 10)`, passed
+  in `agents:` as in the web search example below.
+- **"Remember that…"** messages go to it too: it acknowledges the note,
+  which stays in the conversation from then on. With a
+  [store](#saving-conversations), that includes earlier sessions.
+
+[ADR 0009](docs/adr/0009-let-a-memory-agent-read-the-transcript.md)
+explains why this one agent gets more than a slice.
+
 ### Searching the web
 
 The `:web` agent answers questions that need current information (news,
@@ -215,8 +248,8 @@ explains the design.
 
 The default router matches keywords. It's free and instant, but it can't
 tell "how does this function work?" from "how does the economy function?",
-and it sends anything without a coding word or a word like "latest" or
-"today" to `:research`. You can opt in
+and it sends anything without a coding word, a memory word like "earlier"
+or a time word like "latest" to `:research`. You can opt in
 to `Chorus::LLMRouter`, which asks **Claude Haiku 5.5** which agent should
 answer:
 
@@ -320,8 +353,8 @@ No test makes a network call — `Chorus::Client` is always mocked.
 
 ## Running the demo
 
-`examples/demo.rb` simulates a 6-message conversation across coding,
-research and web search tasks, and makes REAL API calls (unlike the test
+`examples/demo.rb` simulates a 7-message conversation across coding,
+research, web search and memory tasks, and makes REAL API calls (unlike the test
 suite).
 Requires `ANTHROPIC_API_KEY`:
 
@@ -349,7 +382,8 @@ lib/chorus/
 ├── agents/
 │   ├── coder_agent.rb      # :coder — code, debugging, explaining code
 │   ├── research_agent.rb   # :research — research, synthesis, factual Q&A
-│   └── web_search_agent.rb # :web — current information, via server-side web search
+│   ├── web_search_agent.rb # :web — current information, via server-side web search
+│   └── memory_agent.rb     # :memory — questions about the conversation itself
 ├── configuration.rb        # Chorus.configure: app-wide defaults
 ├── context.rb              # full history + slice_for (the core of the concept)
 ├── stores/
