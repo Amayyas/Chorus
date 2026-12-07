@@ -96,6 +96,73 @@ RSpec.describe Chorus::Context do
     end
   end
 
+  describe "#record_turn" do
+    it "appends the user message and the agent's reply as an adjacent pair" do
+      context.record_turn(user_message: "Write a sort function", response: "Here it is", agent: :coder)
+
+      expect(context.full_history).to match(
+        [
+          have_attributes(role: :user, content: "Write a sort function", agent: nil, timestamp: kind_of(Time)),
+          have_attributes(role: :assistant, content: "Here it is", agent: :coder, timestamp: kind_of(Time))
+        ]
+      )
+    end
+
+    it "is replayed to the agent like any other turn" do
+      context.record_turn(user_message: "Write a sort function", response: "Here it is", agent: :coder)
+
+      expect(context.slice_for(:coder, "Add tests")).to eq(
+        [
+          { role: "user", content: "Write a sort function" },
+          { role: "assistant", content: "Here it is" },
+          { role: "user", content: "Add tests" }
+        ]
+      )
+    end
+  end
+
+  # ADR 0005. MRI's global VM lock hides most races on a bare Array, so these
+  # check the guarantee as a whole (nothing lost, every pair intact, every
+  # read consistent) rather than trying to provoke a specific interleaving.
+  describe "when shared across threads" do
+    let(:threads) { 8 }
+    let(:turns_per_thread) { 100 }
+
+    def record_concurrently
+      Array.new(threads) do |thread|
+        Thread.new do
+          turns_per_thread.times do |turn|
+            context.record_turn(user_message: "task #{thread}-#{turn}", response: "answer #{thread}-#{turn}",
+                                agent: thread.even? ? :coder : :research)
+          end
+        end
+      end.each(&:join)
+    end
+
+    it "keeps every turn, each question directly followed by its own reply" do
+      record_concurrently
+
+      pairs = context.full_history.each_slice(2).map { |question, reply| [question.content, reply.content] }
+      expect(pairs.size).to eq(threads * turns_per_thread)
+      expect(pairs).to all(satisfy { |question, reply| reply == question.sub("task", "answer") })
+    end
+
+    it "only ever lets readers see whole turns" do
+      snapshots = Queue.new
+      reader = Thread.new do
+        200.times do
+          snapshots << context.full_history.size
+          context.slice_for(:coder, "next task")
+        end
+      end
+
+      record_concurrently
+      reader.join
+
+      expect(Array.new(snapshots.size) { snapshots.pop }).to all(be_even)
+    end
+  end
+
   describe ".new" do
     it "defaults to 5 own turns and 10 summary subjects" do
       expect(context).to have_attributes(max_own_turns: 5, max_summary_subjects: 10)
