@@ -133,6 +133,20 @@ RSpec.describe Chorus::Orchestrator do
     end
   end
 
+  it "builds its default client and context from Chorus.configure" do
+    Chorus.configure do |config|
+      config.api_key = "configured-key"
+      config.model = "claude-sonnet-5-5"
+      config.max_own_turns = 2
+    end
+    allow(Chorus::Client).to receive(:new).and_call_original
+
+    orchestrator = described_class.new
+
+    expect(Chorus::Client).to have_received(:new).with(no_args)
+    expect(orchestrator.context.max_own_turns).to eq(2)
+  end
+
   it "raises for a message routed to an agent that isn't registered" do
     router = instance_double(Chorus::Router)
     allow(router).to receive(:route).and_return(:unknown_agent)

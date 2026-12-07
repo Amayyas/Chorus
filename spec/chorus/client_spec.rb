@@ -252,6 +252,56 @@ RSpec.describe Chorus::Client do
     end
   end
 
+  describe "with settings from Chorus.configure" do
+    before do
+      Chorus.configure do |config|
+        config.api_key = "configured-key"
+        config.model = "claude-sonnet-5-5"
+        config.effort = "high"
+        config.fallbacks = false
+        config.max_retries = 4
+        config.timeout = 120
+      end
+      stub_content([{ type: "text", text: "ok" }])
+    end
+
+    it "sends the configured model, effort and fallbacks setting" do
+      chat(on: described_class.new)
+
+      expect(sent_body).to include("model" => "claude-sonnet-5-5", "output_config" => { "effort" => "high" })
+      expect(sent_body).not_to have_key("fallbacks")
+    end
+
+    it "passes the configured key, retries and timeout to the SDK client" do
+      allow(Anthropic::Client).to receive(:new).and_call_original
+
+      described_class.new
+
+      expect(Anthropic::Client).to have_received(:new).with(api_key: "configured-key", max_retries: 4, timeout: 120)
+    end
+
+    it "lets arguments to .new override the configuration" do
+      chat(on: described_class.new(model: "claude-haiku-4-5", effort: nil, fallbacks: true))
+
+      expect(sent_body).to include("model" => "claude-haiku-4-5", "fallbacks" => "default")
+      expect(sent_body).not_to have_key("output_config")
+    end
+
+    it "counts a configured key as credentials, with nothing in the environment" do
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with("ANTHROPIC_API_KEY").and_return(nil)
+      allow(Anthropic::Credentials).to receive(:default_credentials).and_return(nil)
+
+      expect { described_class.new }.not_to raise_error
+    end
+
+    it "rejects an invalid configured effort when the client is created" do
+      Chorus.configure { |config| config.effort = "extreme" }
+
+      expect { described_class.new }.to raise_error(ArgumentError, /got "extreme"/)
+    end
+  end
+
   describe ".new" do
     it "passes the retry and timeout settings to the SDK client" do
       allow(Anthropic::Client).to receive(:new).and_call_original

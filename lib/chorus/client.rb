@@ -54,6 +54,9 @@ module Chorus
       Anthropic::Errors::OverloadedError => OverloadedError
     }.freeze
 
+    # Every argument defaults to the matching `Chorus.configuration` setting
+    # (see Chorus.configure), read when the client is created.
+    #
     # @param api_key [String, nil] Anthropic API key. When nil, the SDK finds
     #   credentials itself: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or an
     #   `ant auth login` profile.
@@ -74,8 +77,9 @@ module Chorus
     # All optional keywords with defaults, mirroring the SDK client's own
     # options; grouping them into a config object would only add ceremony.
     # rubocop:disable-next Metrics/ParameterLists
-    def initialize(api_key: nil, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, fallbacks: true,
-                   max_retries: DEFAULT_MAX_RETRIES, timeout: DEFAULT_TIMEOUT)
+    def initialize(api_key: Chorus.configuration.api_key, model: Chorus.configuration.model,
+                   effort: Chorus.configuration.effort, fallbacks: Chorus.configuration.fallbacks,
+                   max_retries: Chorus.configuration.max_retries, timeout: Chorus.configuration.timeout)
       validate_effort(effort)
       raise MissingAPIKeyError unless credentials_available?(api_key)
 

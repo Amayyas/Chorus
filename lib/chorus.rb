@@ -2,6 +2,7 @@
 
 require_relative "chorus/version"
 require_relative "chorus/client"
+require_relative "chorus/configuration"
 require_relative "chorus/agent"
 require_relative "chorus/agents/coder_agent"
 require_relative "chorus/agents/research_agent"
@@ -13,5 +14,8 @@ require_relative "chorus/orchestrator"
 # agents. A Router decides which agent should handle an incoming message, and
 # a Context builds a targeted slice of shared conversation state for that
 # agent — instead of replaying the full history to every call.
+#
+# App-wide defaults (model, effort, retries, context limits, ...) are set
+# with `Chorus.configure`; see Chorus::Configuration.
 module Chorus
 end

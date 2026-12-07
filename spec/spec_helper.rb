@@ -38,4 +38,8 @@ RSpec.configure do |config|
   config.disable_monkey_patching!
   config.order = :random
   Kernel.srand config.seed
+
+  # Chorus.configure sets process-wide state; don't let one example leak it
+  # into the next.
+  config.after { Chorus.reset_configuration! }
 end

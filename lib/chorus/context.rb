@@ -36,13 +36,17 @@ module Chorus
     # @return [Integer] how many subjects each summary line lists at most
     attr_reader :max_summary_subjects
 
+    # Both limits default to the matching `Chorus.configuration` setting (see
+    # Chorus.configure), read when the context is created.
+    #
     # @param max_own_turns [Integer] how many of an agent's own most recent
     #   (task, response) pairs to replay verbatim (0 or more). Older ones are
     #   folded into a one-line summary of their subjects.
     # @param max_summary_subjects [Integer] how many subjects each summary
     #   line lists (1 or more); older subjects are counted, not listed.
     # @raise [ArgumentError] if either limit is not an Integer in range
-    def initialize(max_own_turns: DEFAULT_MAX_OWN_TURNS, max_summary_subjects: DEFAULT_MAX_SUMMARY_SUBJECTS)
+    def initialize(max_own_turns: Chorus.configuration.max_own_turns,
+                   max_summary_subjects: Chorus.configuration.max_summary_subjects)
       @max_own_turns = validate_limit(:max_own_turns, max_own_turns, minimum: 0)
       @max_summary_subjects = validate_limit(:max_summary_subjects, max_summary_subjects, minimum: 1)
       @messages = []

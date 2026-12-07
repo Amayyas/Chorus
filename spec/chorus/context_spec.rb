@@ -188,6 +188,30 @@ RSpec.describe Chorus::Context do
       expect { described_class.new(max_own_turns: 2.5) }
         .to raise_error(ArgumentError, "max_own_turns must be an Integer >= 0, got 2.5")
     end
+
+    context "with limits set by Chorus.configure" do
+      before do
+        Chorus.configure do |config|
+          config.max_own_turns = 8
+          config.max_summary_subjects = 3
+        end
+      end
+
+      it "uses them by default" do
+        expect(described_class.new).to have_attributes(max_own_turns: 8, max_summary_subjects: 3)
+      end
+
+      it "lets an argument override them" do
+        expect(described_class.new(max_own_turns: 1)).to have_attributes(max_own_turns: 1, max_summary_subjects: 3)
+      end
+
+      it "rejects an invalid configured limit when the context is created" do
+        Chorus.configure { |config| config.max_summary_subjects = 0 }
+
+        expect { described_class.new }
+          .to raise_error(ArgumentError, "max_summary_subjects must be an Integer >= 1, got 0")
+      end
+    end
   end
 
   describe "#slice_for in a long conversation" do
