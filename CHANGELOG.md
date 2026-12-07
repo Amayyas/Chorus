@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/Amayyas/Chorus/compare/v0.5.0...v0.5.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* make Context and Orchestrator safe to share across threads ([fa410a4](https://github.com/Amayyas/Chorus/commit/fa410a46b1e8e83a9e2be7834f0975f6fbf3cba1)), closes [#5](https://github.com/Amayyas/Chorus/issues/5)
+
 ## [0.5.0](https://github.com/Amayyas/Chorus/compare/v0.4.0...v0.5.0) (2026-12-07)
 
 
