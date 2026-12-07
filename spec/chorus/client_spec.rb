@@ -134,6 +134,33 @@ RSpec.describe Chorus::Client do
       expect(sent_body).not_to have_key("output_config")
     end
 
+    context "with an output_schema" do
+      let(:schema) { { type: "object", properties: { agent: { type: "string" } }, required: ["agent"] } }
+
+      def chat_with_schema(on: client)
+        on.chat(system_prompt: "Route.", messages: [{ role: "user", content: "Hi" }], output_schema: schema)
+      end
+
+      it "asks for JSON output matching it, alongside the effort" do
+        chat_with_schema
+
+        expect(sent_body["output_config"]).to eq(
+          "effort" => "medium",
+          "format" => {
+            "type" => "json_schema",
+            "schema" => { "type" => "object", "properties" => { "agent" => { "type" => "string" } },
+                          "required" => ["agent"] }
+          }
+        )
+      end
+
+      it "sends the format alone when effort is nil" do
+        chat_with_schema(on: described_class.new(api_key: "test-key", effort: nil))
+
+        expect(sent_body["output_config"].keys).to eq(["format"])
+      end
+    end
+
     it "sends neither the beta header nor the parameter when fallbacks: false" do
       chat(on: described_class.new(api_key: "test-key", fallbacks: false))
 
