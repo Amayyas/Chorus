@@ -9,6 +9,12 @@ module Chorus
   # view of the context. See the comments inside `slice_for` for the exact
   # rules, and docs/adr/0001 and 0003 for why they are what they are. No LLM
   # call is involved.
+  #
+  # Safe to share across threads (ADR 0005): every read and write of the log
+  # holds one lock, and `record_turn` saves a question and its reply as an
+  # adjacent pair in one step, so concurrent callers can never interleave
+  # them. Concurrent turns are not ordered, though: each is recorded when it
+  # completes, and a slice only sees turns recorded before it was built.
   class Context
     Message = Struct.new(:role, :content, :agent, :timestamp, keyword_init: true)
 
@@ -40,19 +46,42 @@ module Chorus
       @max_own_turns = validate_limit(:max_own_turns, max_own_turns, minimum: 0)
       @max_summary_subjects = validate_limit(:max_summary_subjects, max_summary_subjects, minimum: 1)
       @messages = []
+      @lock = Mutex.new
     end
 
+    # Records one exchange: the user's message and the agent's reply, appended
+    # together as an adjacent pair. Pairs are rebuilt by position (a reply
+    # belongs to the user message right before it), so this is the way to
+    # record a turn when other threads may be recording too.
+    #
+    # @param user_message [String] what the user asked
+    # @param response [String] the agent's reply
+    # @param agent [Symbol] the agent that replied, e.g. :coder
+    # @return [void]
+    def record_turn(user_message:, response:, agent:)
+      timestamp = Time.now
+      @lock.synchronize do
+        @messages << Message.new(role: :user, content: user_message, agent: nil, timestamp: timestamp)
+        @messages << Message.new(role: :assistant, content: response, agent: agent, timestamp: timestamp)
+      end
+    end
+
+    # Appends a single message. Safe to call from several threads, but two
+    # calls are not atomic as a pair: to record a question and its reply,
+    # use `record_turn`, or another thread's message can land between them.
+    #
     # @param role [Symbol] :user or :assistant
     # @param content [String] the message text
     # @param agent [Symbol, nil] which agent produced this message (nil for user messages)
     # @return [void]
     def add_message(role:, content:, agent: nil)
-      @messages << Message.new(role: role, content: content, agent: agent, timestamp: Time.now)
+      message = Message.new(role: role, content: content, agent: agent, timestamp: Time.now)
+      @lock.synchronize { @messages << message }
     end
 
     # @return [Array<Message>] the complete, unfiltered history — for debugging/logging only.
     def full_history
-      @messages.dup
+      @lock.synchronize { @messages.dup }
     end
 
     # Builds the context slice for `agent_name` working on `task`.
@@ -85,6 +114,14 @@ module Chorus
     # @param task [String] the current user message
     # @return [Array<Hash>] messages shaped as `{role:, content:}`, ready for `Chorus::Client#chat`
     def slice_for(agent_name, task)
+      @lock.synchronize { build_slice(agent_name, task) }
+    end
+
+    private
+
+    # The body of `slice_for`, run while holding the lock: every helper below
+    # reads @messages, and they must all see the same log.
+    def build_slice(agent_name, task)
       slice = []
 
       others = other_agents_summary(agent_name)
@@ -95,8 +132,6 @@ module Chorus
       slice << { role: "user", content: task }
       slice
     end
-
-    private
 
     # This agent's own past: a summary line for its turns older than
     # `max_own_turns` (if any), then its most recent turns verbatim, so it can

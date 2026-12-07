@@ -29,6 +29,11 @@ module Chorus
     # cut-off answer — the context is left exactly as it was, so the caller
     # can retry the same message without leaving a half-recorded turn behind.
     #
+    # Safe to call from several threads at once (ADR 0005). The API call runs
+    # outside any lock, so concurrent messages are answered in parallel; each
+    # one's slice is built from the turns already recorded when it arrived,
+    # and its turn is recorded, as one unit, once its reply comes back.
+    #
     # @param user_message [String] the incoming message to handle
     # @return [Hash] `{agent: Symbol, response: String}`
     # @raise [Chorus::APIError, Chorus::ResponseError] if the agent's call fails
@@ -39,8 +44,7 @@ module Chorus
       context_slice = @context.slice_for(agent_name, user_message)
       response = agent.call(context_slice)
 
-      @context.add_message(role: :user, content: user_message)
-      @context.add_message(role: :assistant, content: response, agent: agent_name)
+      @context.record_turn(user_message: user_message, response: response, agent: agent_name)
 
       { agent: agent_name, response: response }
     end

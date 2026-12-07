@@ -46,6 +46,64 @@ RSpec.describe Chorus::Orchestrator do
     )
   end
 
+  it "records the exchange in a single step, so other threads can't split the pair" do
+    allow(orchestrator.context).to receive(:record_turn).and_call_original
+    allow(orchestrator.context).to receive(:add_message).and_call_original
+
+    orchestrator.handle("There's a bug in my code")
+
+    expect(orchestrator.context).to have_received(:record_turn)
+      .with(user_message: "There's a bug in my code", response: "mocked response", agent: :coder).once
+    expect(orchestrator.context).not_to have_received(:add_message)
+  end
+
+  # ADR 0005: concurrent calls are answered in parallel, don't see each
+  # other, and each one's turn is recorded whole once its reply is back.
+  context "when several threads call #handle at once" do
+    let(:messages) { Array.new(6) { |i| "Fix bug number #{i}" } }
+    let(:arrived) { Queue.new }
+    let(:release) { Queue.new }
+    let(:slices) { Queue.new }
+
+    before do
+      # Every call waits inside the "API" until all of them have arrived, so
+      # all the slices are built before any turn is recorded.
+      allow(client).to receive(:chat) do |messages:, **|
+        slices << messages
+        arrived << true
+        release.pop
+        "reply to #{messages.last[:content]}"
+      end
+    end
+
+    def handle_concurrently
+      threads = messages.map { |message| Thread.new { orchestrator.handle(message) } }
+      messages.size.times { arrived.pop }
+      messages.size.times { release << true }
+      threads.map(&:value)
+    end
+
+    it "calls the API in parallel and returns each caller its own reply" do
+      results = handle_concurrently
+
+      expect(results.map { |result| result[:response] }).to eq(messages.map { |message| "reply to #{message}" })
+    end
+
+    it "records every turn whole, each question directly followed by its own reply" do
+      handle_concurrently
+
+      history = orchestrator.context.full_history
+      pairs = history.each_slice(2).map { |question, reply| [question.content, reply.content] }
+      expect(pairs).to match_array(messages.map { |message| [message, "reply to #{message}"] })
+    end
+
+    it "builds each slice without the turns still in flight" do
+      handle_concurrently
+
+      expect(Array.new(slices.size) { slices.pop }).to all(satisfy { |slice| slice.size == 1 })
+    end
+  end
+
   context "when the agent's call fails" do
     let(:refusal) { Chorus::RefusalError.new(partial_text: "") }
 
