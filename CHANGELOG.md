@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/Amayyas/Chorus/compare/v0.6.0...v0.7.0) (2026-12-07)
+
+
+### Features
+
+* add an opt-in router that asks a small model which agent to use ([62c6e83](https://github.com/Amayyas/Chorus/commit/62c6e834f4c482d1f09e62b7790507511b6e8791)), closes [#15](https://github.com/Amayyas/Chorus/issues/15)
+* let Client#chat request structured JSON output ([1d02348](https://github.com/Amayyas/Chorus/commit/1d02348c141ebdd0cc4dd33409202fea3a4ac932))
+
 ## [0.6.0](https://github.com/Amayyas/Chorus/compare/v0.5.1...v0.6.0) (2026-12-07)
 
 
