@@ -16,3 +16,4 @@ matcher:
     - Chorus::Context
     - Chorus::Orchestrator
     - Chorus::Client
+    - Chorus::LLMRouter
