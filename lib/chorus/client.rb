@@ -73,7 +73,10 @@ module Chorus
   # Chorus allowed to perform HTTP calls — every agent goes through it.
   class Client
     API_URL = "https://api.anthropic.com/v1/messages"
-    ANTHROPIC_VERSION = "2023-06-01"
+    # Nothing Chorus sends is affected by this version's breaking changes (no
+    # sampling parameters, no documents in assistant turns, no cited text
+    # blocks in user turns — see #54 and Context#slice_for).
+    ANTHROPIC_VERSION = "2026-10-21"
     DEFAULT_MODEL = "claude-opus-4-8"
     DEFAULT_MAX_TOKENS = 4096
 
