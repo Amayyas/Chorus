@@ -24,17 +24,22 @@ module Chorus
       @agents = agents || default_agents
     end
 
+    # The turn (user message + response) is recorded in the context only once
+    # the agent has answered. If the agent raises — an API error, a refusal, a
+    # cut-off answer — the context is left exactly as it was, so the caller
+    # can retry the same message without leaving a half-recorded turn behind.
+    #
     # @param user_message [String] the incoming message to handle
     # @return [Hash] `{agent: Symbol, response: String}`
+    # @raise [Chorus::APIError, Chorus::ResponseError] if the agent's call fails
     def handle(user_message)
       agent_name = @router.route(user_message)
       agent = @agents.fetch(agent_name) { raise ArgumentError, "Unknown agent: #{agent_name}" }
 
-      @context.add_message(role: :user, content: user_message)
-
       context_slice = @context.slice_for(agent_name, user_message)
       response = agent.call(context_slice)
 
+      @context.add_message(role: :user, content: user_message)
       @context.add_message(role: :assistant, content: response, agent: agent_name)
 
       { agent: agent_name, response: response }

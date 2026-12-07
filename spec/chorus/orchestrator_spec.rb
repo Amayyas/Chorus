@@ -46,6 +46,35 @@ RSpec.describe Chorus::Orchestrator do
     )
   end
 
+  context "when the agent's call fails" do
+    let(:refusal) { Chorus::RefusalError.new(stop_details: nil, partial_text: "") }
+
+    it "lets the error reach the caller" do
+      allow(client).to receive(:chat).and_raise(refusal)
+
+      expect { orchestrator.handle("There's a bug in my code") }.to raise_error(refusal)
+    end
+
+    it "leaves the context exactly as it was" do
+      orchestrator.handle("There's a bug in my code")
+      allow(client).to receive(:chat).and_raise(refusal)
+
+      expect { orchestrator.handle("Now fix this other bug") }.to raise_error(Chorus::RefusalError)
+      expect(orchestrator.context.full_history.map(&:content))
+        .to eq(["There's a bug in my code", "mocked response"])
+    end
+
+    it "lets the same message be retried cleanly" do
+      allow(client).to receive(:chat).and_raise(refusal)
+      expect { orchestrator.handle("There's a bug in my code") }.to raise_error(Chorus::RefusalError)
+
+      allow(client).to receive(:chat).and_return("fixed")
+      orchestrator.handle("There's a bug in my code")
+
+      expect(orchestrator.context.full_history.map(&:content)).to eq(["There's a bug in my code", "fixed"])
+    end
+  end
+
   it "raises for a message routed to an agent that isn't registered" do
     router = instance_double(Chorus::Router)
     allow(router).to receive(:route).and_return(:unknown_agent)
