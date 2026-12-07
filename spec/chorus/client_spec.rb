@@ -106,6 +106,55 @@ RSpec.describe Chorus::Client do
 
       expect(sent_requests.last["anthropic-version"]).to eq("2026-10-21")
     end
+
+    it "defaults to Claude Opus 5.5, medium effort and room for thinking plus the reply" do
+      chat
+
+      expect(sent_body).to include(
+        "model" => "claude-opus-5-5", "max_tokens" => 16_000, "output_config" => { "effort" => "medium" }
+      )
+    end
+
+    it "sends the system prompt and messages as given" do
+      chat
+
+      expect(sent_body).to include(
+        "system" => "You are helpful.", "messages" => [{ "role" => "user", "content" => "Hi" }]
+      )
+    end
+
+    it "uses the model and effort passed to Client.new" do
+      client = described_class.new(api_key: "test-key", model: "claude-sonnet-5-5", effort: "high")
+      client.chat(system_prompt: "s", messages: [])
+
+      expect(sent_body).to include("model" => "claude-sonnet-5-5", "output_config" => { "effort" => "high" })
+    end
+
+    it "leaves effort out of the request when it is nil" do
+      described_class.new(api_key: "test-key", effort: nil).chat(system_prompt: "s", messages: [])
+
+      expect(sent_body).not_to have_key("output_config")
+    end
+  end
+
+  describe ".new" do
+    it "rejects an unknown effort level" do
+      expect { described_class.new(api_key: "test-key", effort: "extreme") }.to raise_error(
+        ArgumentError, "effort must be one of low, medium, high, xhigh, max or nil, got \"extreme\""
+      )
+    end
+
+    it "requires an API key" do
+      expect { described_class.new(api_key: "") }.to raise_error(Chorus::MissingAPIKeyError)
+    end
+  end
+
+  describe "#chat with a thinking model" do
+    it "returns only the answer when a thinking block comes first" do
+      stub_response_content([{ type: "thinking", thinking: "", signature: "sig" }, { type: "text", text: "42" }])
+
+      expect(chat).to eq("42")
+    end
   end
 
   describe "#chat when the model declines (stop_reason: refusal)" do
