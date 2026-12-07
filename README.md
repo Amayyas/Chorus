@@ -72,6 +72,16 @@ Under the hood, on every call:
 4. The response is recorded in `Chorus::Context`, tagged with the name of the
    agent that produced it.
 
+The slice stays bounded however long the conversation runs: an agent sees
+its own last 5 exchanges in full, and anything older, along with what other
+agents worked on, appears only as a short list of topics (at most 10 per
+list). Both limits are configurable:
+
+```ruby
+context = Chorus::Context.new(max_own_turns: 10, max_summary_subjects: 20)
+orchestrator = Chorus::Orchestrator.new(context: context)
+```
+
 ## Running the tests
 
 ```bash

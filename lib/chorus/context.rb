@@ -7,17 +7,38 @@ module Chorus
   # This class is the heart of Chorus's concept: instead of replaying the
   # entire conversation to every agent, `slice_for` builds a small, targeted
   # view of the context. See the comments inside `slice_for` for the exact
-  # rules — this logic is intentionally simple in v0.1.0 (no LLM calls) and
-  # is the primary thing to refine in v0.2.0.
+  # rules, and docs/adr/0001 and 0003 for why they are what they are. No LLM
+  # call is involved.
   class Context
     Message = Struct.new(:role, :content, :agent, :timestamp, keyword_init: true)
 
-    # How many characters of a task we keep when summarizing another agent's
-    # activity for a teammate. Kept short on purpose — it's a pointer, not a
-    # transcript.
+    # How many characters of a task we keep when summarizing activity as a
+    # subject line. Kept short on purpose — it's a pointer, not a transcript.
     SUBJECT_LENGTH = 60
 
-    def initialize
+    # Default for `max_own_turns`: how many of an agent's own most recent
+    # (task, response) pairs are replayed verbatim.
+    DEFAULT_MAX_OWN_TURNS = 5
+
+    # Default for `max_summary_subjects`: how many subjects a summary line
+    # keeps before older ones are counted instead of listed.
+    DEFAULT_MAX_SUMMARY_SUBJECTS = 10
+
+    # @return [Integer] how many of an agent's own recent turns are replayed verbatim
+    attr_reader :max_own_turns
+
+    # @return [Integer] how many subjects each summary line lists at most
+    attr_reader :max_summary_subjects
+
+    # @param max_own_turns [Integer] how many of an agent's own most recent
+    #   (task, response) pairs to replay verbatim (0 or more). Older ones are
+    #   folded into a one-line summary of their subjects.
+    # @param max_summary_subjects [Integer] how many subjects each summary
+    #   line lists (1 or more); older subjects are counted, not listed.
+    # @raise [ArgumentError] if either limit is not an Integer in range
+    def initialize(max_own_turns: DEFAULT_MAX_OWN_TURNS, max_summary_subjects: DEFAULT_MAX_SUMMARY_SUBJECTS)
+      @max_own_turns = validate_limit(:max_own_turns, max_own_turns, minimum: 0)
+      @max_summary_subjects = validate_limit(:max_summary_subjects, max_summary_subjects, minimum: 1)
       @messages = []
     end
 
@@ -36,14 +57,20 @@ module Chorus
 
     # Builds the context slice for `agent_name` working on `task`.
     #
-    # The slice always contains, in order:
+    # The slice contains, in order:
     #   1. A one-line summary of what OTHER agents have been doing, so this
     #      agent has situational awareness without the full transcript of
     #      their conversations. Built by concatenating short subjects
-    #      (truncated prior task text) — no LLM call involved in v0.1.0.
-    #   2. This agent's own past (task, response) pairs, so it remembers what
-    #      it has already said — continuity of memory per role.
-    #   3. The current task, which is always the final entry.
+    #      (truncated prior task text). Omitted if no other agent has spoken.
+    #   2. A one-line summary of this agent's own OLDER turns — the ones past
+    #      `max_own_turns` — so it knows what it worked on earlier without
+    #      their full text. Omitted if there are none.
+    #   3. This agent's own `max_own_turns` most recent (task, response)
+    #      pairs, verbatim — continuity of memory per role.
+    #   4. The current task, which is always the final entry.
+    #
+    # Each summary line lists at most `max_summary_subjects` subjects, so the
+    # whole slice stays bounded however long the conversation runs (#4).
     #
     # The Anthropic API only requires the conversation to start with a `user`
     # turn; consecutive same-role turns are merged server-side, so we don't
@@ -55,8 +82,8 @@ module Chorus
     def slice_for(agent_name, task)
       slice = []
 
-      summary = other_agents_summary(agent_name)
-      slice << { role: "user", content: "[Other agents' context] #{summary}" } if summary
+      others = other_agents_summary(agent_name)
+      slice << { role: "user", content: "[Other agents' context] #{others}" } if others
 
       slice.concat(own_history_for(agent_name))
 
@@ -66,20 +93,41 @@ module Chorus
 
     private
 
-    # Reconstructs (task, response) pairs previously produced by `agent_name`,
-    # so it can pick up where it left off instead of starting cold each time.
+    # This agent's own past: a summary line for its turns older than
+    # `max_own_turns` (if any), then its most recent turns verbatim, so it can
+    # pick up where it left off instead of starting cold each time.
     def own_history_for(agent_name)
-      pairs = []
+      turns = own_turns_for(agent_name)
+      recent = turns.last(@max_own_turns)
+      older = turns.first(turns.size - recent.size)
 
-      @messages.each_with_index do |message, index|
+      history = [earlier_work_message(older)].compact
+      recent.each { |turn| history.concat(turn_messages(turn)) }
+      history
+    end
+
+    # @return [Hash, nil] one message listing the subjects of `turns`, or nil
+    #   if there is nothing to list
+    def earlier_work_message(turns)
+      summary = summarize(turns.filter_map { |turn| turn[:task] && truncate(turn[:task]) })
+      { role: "user", content: "[Your earlier work] #{summary}" } if summary
+    end
+
+    # Reconstructs every (task, response) pair previously produced by
+    # `agent_name`, oldest first. `task` is nil if the response wasn't
+    # directly preceded by a user message.
+    def own_turns_for(agent_name)
+      @messages.each_with_index.filter_map do |message, index|
         next unless message.role == :assistant && message.agent == agent_name
 
-        preceding_task = preceding_user_message(index)
-        pairs << { role: "user", content: preceding_task } if preceding_task
-        pairs << { role: "assistant", content: message.content }
+        { task: preceding_user_message(index), response: message.content }
       end
+    end
 
-      pairs
+    def turn_messages(turn)
+      messages = []
+      messages << { role: "user", content: turn[:task] } if turn[:task]
+      messages << { role: "assistant", content: turn[:response] }
     end
 
     # Short, no-LLM summary of what agents OTHER than `agent_name` have been
@@ -94,9 +142,24 @@ module Chorus
         "#{message.agent}: #{truncate(preceding_task)}"
       end
 
-      return nil if subjects.empty?
+      summarize(subjects)
+    end
 
-      subjects.uniq.join("; ")
+    # Joins `subjects` (oldest first) into one line, keeping only the most
+    # recent `max_summary_subjects` distinct ones and counting the rest, so
+    # the line's length doesn't grow with the conversation.
+    #
+    # @return [String, nil] nil if there are no subjects
+    def summarize(subjects)
+      # Deduplicate keeping each subject's LAST occurrence, so a topic that
+      # came up again recently isn't the first thing dropped by the cap.
+      distinct = subjects.reverse.uniq.reverse
+      return nil if distinct.empty?
+
+      kept = distinct.last(@max_summary_subjects)
+      omitted = distinct.size - kept.size
+      line = kept.join("; ")
+      omitted.positive? ? "(#{omitted} earlier omitted) #{line}" : line
     end
 
     def other_agent_response?(message, agent_name)
@@ -117,6 +180,12 @@ module Chorus
       return text if text.length <= SUBJECT_LENGTH
 
       "#{text[0, SUBJECT_LENGTH]}…"
+    end
+
+    def validate_limit(name, value, minimum:)
+      return value if value.is_a?(Integer) && value >= minimum
+
+      raise ArgumentError, "#{name} must be an Integer >= #{minimum}, got #{value.inspect}"
     end
   end
 end
