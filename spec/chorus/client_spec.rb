@@ -213,6 +213,99 @@ RSpec.describe Chorus::Client do
     end
   end
 
+  describe "#chat with tools" do
+    let(:web_search) { [{ type: "web_search_20260318", name: "web_search", max_uses: 5 }] }
+
+    def chat_with_tools
+      client.chat(system_prompt: "Search.", messages: [{ role: "user", content: "Ruby news?" }], tools: web_search)
+    end
+
+    def paused(text, container: "cntr_1")
+      json_response(200, message_body(
+        content: [{ type: "text", text: text },
+                  { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "ruby" } }],
+        stop_reason: "pause_turn"
+      ).merge(container: container && { id: container, expires_at: "2026-12-07T20:00:00Z" }))
+    end
+
+    def finished(text, stop_reason: "end_turn")
+      json_response(200, message_body(content: [{ type: "text", text: text }], stop_reason: stop_reason))
+    end
+
+    def sent_bodies
+      bodies = []
+      expect(a_request(:post, api_url).with { |request| bodies << JSON.parse(request.body) })
+        .to have_been_made.at_least_once
+      bodies
+    end
+
+    it "sends the tool definitions as given" do
+      stub_api(finished("Ruby 3.5 is out."))
+
+      chat_with_tools
+
+      expect(sent_body["tools"]).to eq([{ "type" => "web_search_20260318", "name" => "web_search", "max_uses" => 5 }])
+    end
+
+    it "leaves tools out of a request that has none" do
+      stub_content([{ type: "text", text: "ok" }])
+
+      chat
+
+      expect(sent_body).not_to have_key("tools")
+    end
+
+    it "resumes a paused turn and joins the text of every part" do
+      stub_api(paused("Let me search. "), finished("Ruby 3.5 is out."))
+
+      expect(chat_with_tools).to eq("Let me search. Ruby 3.5 is out.")
+    end
+
+    it "resumes by sending the paused content back unchanged, with its container" do
+      stub_api(paused("Let me search. "), finished("Ruby 3.5 is out."))
+
+      chat_with_tools
+
+      resumed = sent_bodies.last
+      expect(resumed["container"]).to eq("cntr_1")
+      expect(resumed["messages"]).to eq(
+        [
+          { "role" => "user", "content" => "Ruby news?" },
+          { "role" => "assistant", "content" => [
+            { "type" => "text", "text" => "Let me search. " },
+            { "type" => "server_tool_use", "id" => "srvtoolu_1", "name" => "web_search",
+              "input" => { "query" => "ruby" } }
+          ] }
+        ]
+      )
+    end
+
+    it "keeps the last container id when a later paused response has none" do
+      stub_api(paused("One. "), paused("Two. ", container: nil), finished("Three."))
+
+      expect(chat_with_tools).to eq("One. Two. Three.")
+      expect(sent_bodies.map { |body| body["container"] }).to eq([nil, "cntr_1", "cntr_1"])
+    end
+
+    it "gives up with TruncatedResponseError after #{described_class::MAX_RESUMES} resumes" do
+      stub_api(paused("Still searching. "))
+
+      expect { chat_with_tools }.to raise_error(Chorus::TruncatedResponseError, /pause_turn/) { |error|
+        expect(error.stop_reason).to eq("pause_turn")
+        expect(error.partial_text).to eq("Still searching. " * (described_class::MAX_RESUMES + 1))
+      }
+      expect(a_request(:post, api_url)).to have_been_made.times(described_class::MAX_RESUMES + 1)
+    end
+
+    it "still raises a refusal that comes after a resume" do
+      stub_api(paused("Let me search. "), finished("", stop_reason: "refusal"))
+
+      expect { chat_with_tools }.to raise_error(Chorus::RefusalError) { |error|
+        expect(error.partial_text).to eq("Let me search. ")
+      }
+    end
+  end
+
   describe "#chat when the API call fails" do
     let(:ok) { json_response(200, message_body(content: [{ type: "text", text: "Recovered" }])) }
 
