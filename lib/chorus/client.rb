@@ -77,8 +77,17 @@ module Chorus
     # sampling parameters, no documents in assistant turns, no cited text
     # blocks in user turns — see #54 and Context#slice_for).
     ANTHROPIC_VERSION = "2026-10-21"
-    DEFAULT_MODEL = "claude-opus-4-8"
-    DEFAULT_MAX_TOKENS = 4096
+    DEFAULT_MODEL = "claude-opus-5-5"
+
+    # Claude Opus 5.5 always thinks before answering, and thinking counts
+    # toward max_tokens, so this leaves room for both. Much higher than this
+    # needs streaming to stay clear of HTTP timeouts.
+    DEFAULT_MAX_TOKENS = 16_000
+
+    # How much the model thinks (output_config.effort). Sent explicitly so a
+    # change in the API's own default can't silently change Chorus.
+    DEFAULT_EFFORT = "medium"
+    EFFORT_LEVELS = %w[low medium high xhigh max].freeze
 
     # Seconds to wait for the response. Net::HTTP's default (60) is too short
     # for a model that thinks before answering; this matches the 10-minute
@@ -90,11 +99,19 @@ module Chorus
 
     # @param api_key [String, nil] Anthropic API key. Defaults to ENV["ANTHROPIC_API_KEY"].
     # @param model [String] model id to use for every call made by this client.
-    def initialize(api_key: ENV.fetch("ANTHROPIC_API_KEY", nil), model: DEFAULT_MODEL)
+    # @param effort [String, nil] how much the model thinks: one of
+    #   EFFORT_LEVELS, or nil to leave it out of the request (for models that
+    #   don't accept it, such as Claude Haiku 4.5).
+    # @raise [ArgumentError] if effort is not nil or one of EFFORT_LEVELS
+    def initialize(api_key: ENV.fetch("ANTHROPIC_API_KEY", nil), model: DEFAULT_MODEL, effort: DEFAULT_EFFORT)
       raise MissingAPIKeyError if api_key.nil? || api_key.empty?
+      unless effort.nil? || EFFORT_LEVELS.include?(effort)
+        raise ArgumentError, "effort must be one of #{EFFORT_LEVELS.join(', ')} or nil, got #{effort.inspect}"
+      end
 
       @api_key = api_key
       @model = model
+      @effort = effort
     end
 
     # Sends a single-turn (or multi-turn) request to the Messages API.
@@ -140,13 +157,14 @@ module Chorus
       request["Content-Type"] = "application/json"
       request["x-api-key"] = @api_key
       request["anthropic-version"] = ANTHROPIC_VERSION
-      request.body = JSON.generate(
-        model: @model,
-        max_tokens: max_tokens,
-        system: system_prompt,
-        messages: messages
-      )
+      request.body = JSON.generate(request_body(system_prompt, messages, max_tokens))
       request
+    end
+
+    def request_body(system_prompt, messages, max_tokens)
+      body = { model: @model, max_tokens: max_tokens, system: system_prompt, messages: messages }
+      body[:output_config] = { effort: @effort } if @effort
+      body
     end
 
     # A 200 response isn't necessarily a complete answer. Refusals and cut-off
