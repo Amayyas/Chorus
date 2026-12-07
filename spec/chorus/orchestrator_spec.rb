@@ -147,6 +147,91 @@ RSpec.describe Chorus::Orchestrator do
     expect(orchestrator.context.max_own_turns).to eq(2)
   end
 
+  describe "routing" do
+    # Records what `route` received; answers :coder.
+    let(:router_class) do
+      Class.new do
+        attr_reader :calls
+
+        def initialize = @calls = []
+      end
+    end
+
+    def router_with(&route)
+      router_class.new.tap { |router| router.define_singleton_method(:route, &route) }
+    end
+
+    it "tells the router which agent answered the previous turn" do
+      router = router_with do |message, previous_agent: nil|
+        calls << [message, previous_agent]
+        :coder
+      end
+      orchestrator = described_class.new(client: client, router: router)
+
+      orchestrator.handle("Fix this bug")
+      orchestrator.handle("Now add tests for it")
+
+      expect(router.calls).to eq([["Fix this bug", nil], ["Now add tests for it", :coder]])
+    end
+
+    it "passes the previous agent to a router whose route takes any keywords" do
+      router = router_with do |message, **options|
+        calls << [message, options]
+        :coder
+      end
+      orchestrator = described_class.new(client: client, router: router)
+
+      orchestrator.handle("Fix this bug")
+      orchestrator.handle("And this one")
+
+      expect(router.calls.last).to eq(["And this one", { previous_agent: :coder }])
+    end
+
+    it "still works with a custom router whose route takes only the message" do
+      router = router_with do |message|
+        calls << message
+        :coder
+      end
+      orchestrator = described_class.new(client: client, router: router)
+
+      orchestrator.handle("Fix this bug")
+
+      expect(router.calls).to eq(["Fix this bug"])
+    end
+
+    it "uses the keyword router by default" do
+      expect(orchestrator.instance_variable_get(:@router)).to be_a(Chorus::Router)
+    end
+
+    context "with config.router = :llm" do
+      before { Chorus.configure { |config| config.router = :llm } }
+
+      it "routes with an LLMRouter that knows this orchestrator's agents" do
+        Chorus.configure { |config| config.api_key = "test-key" }
+        writer = instance_double(Chorus::Agent, description: "Drafts prose.")
+
+        router = described_class.new(client: client, agents: { writer: writer }).instance_variable_get(:@router)
+
+        expect(router).to be_a(Chorus::LLMRouter)
+        expect(router.agents).to eq(writer: "Drafts prose.")
+      end
+
+      it "rejects custom agents with no description" do
+        silent = instance_double(Chorus::Agent, description: nil)
+
+        expect { described_class.new(client: client, agents: { silent: silent }) }
+          .to raise_error(ArgumentError, "No description for agent(s): silent")
+      end
+    end
+
+    it "rejects an unknown config.router" do
+      Chorus.configure { |config| config.router = :magic }
+
+      expect { described_class.new(client: client) }
+        .to raise_error(ArgumentError, "Chorus.configuration.router must be :keyword or :llm, got :magic")
+    end
+  end
+
   it "raises for a message routed to an agent that isn't registered" do
     router = instance_double(Chorus::Router)
     allow(router).to receive(:route).and_return(:unknown_agent)

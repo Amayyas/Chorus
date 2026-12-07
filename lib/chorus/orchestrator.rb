@@ -2,6 +2,7 @@
 
 require_relative "context"
 require_relative "router"
+require_relative "llm_router"
 require_relative "agents/coder_agent"
 require_relative "agents/research_agent"
 
@@ -14,14 +15,18 @@ module Chorus
     attr_reader :context
 
     # @param client [Chorus::Client] API client shared by all agents
-    # @param router [Chorus::Router] decides which agent handles a message
+    # @param router [#route, nil] decides which agent handles a message
+    #   (Chorus::Router, Chorus::LLMRouter or your own). By default, the one
+    #   `Chorus.configuration.router` names, over this orchestrator's agents.
     # @param context [Chorus::Context] shared conversation state
     # @param agents [Hash{Symbol => Chorus::Agent}] agent name => agent instance
-    def initialize(client: Chorus::Client.new, router: Chorus::Router.new, context: Chorus::Context.new, agents: nil)
+    # @raise [ArgumentError] if `Chorus.configuration.router` is unknown
+    def initialize(client: Chorus::Client.new, router: nil, context: Chorus::Context.new, agents: nil)
       @client = client
-      @router = router
       @context = context
       @agents = agents || default_agents
+      @router = router || default_router
+      @router_takes_previous_agent = takes_previous_agent?(@router)
     end
 
     # The turn (user message + response) is recorded in the context only once
@@ -38,7 +43,7 @@ module Chorus
     # @return [Hash] `{agent: Symbol, response: String}`
     # @raise [Chorus::APIError, Chorus::ResponseError] if the agent's call fails
     def handle(user_message)
-      agent_name = @router.route(user_message)
+      agent_name = route(user_message)
       agent = @agents.fetch(agent_name) { raise ArgumentError, "Unknown agent: #{agent_name}" }
 
       context_slice = @context.slice_for(agent_name, user_message)
@@ -50,6 +55,32 @@ module Chorus
     end
 
     private
+
+    # Tells the router which agent answered the last turn, so a follow-up can
+    # stay with it, unless the router is a custom one whose `route` takes
+    # only the message.
+    def route(user_message)
+      return @router.route(user_message) unless @router_takes_previous_agent
+
+      @router.route(user_message, previous_agent: @context.last_agent)
+    end
+
+    KEYWORD_PARAMETER_TYPES = %i[key keyreq].freeze
+    private_constant :KEYWORD_PARAMETER_TYPES
+
+    def takes_previous_agent?(router)
+      router.method(:route).parameters.any? do |type, name|
+        type == :keyrest || (name == :previous_agent && KEYWORD_PARAMETER_TYPES.include?(type))
+      end
+    end
+
+    def default_router
+      case (kind = Chorus.configuration.router)
+      when :keyword then Chorus::Router.new
+      when :llm then Chorus::LLMRouter.new(agents: @agents.transform_values(&:description))
+      else raise ArgumentError, "Chorus.configuration.router must be :keyword or :llm, got #{kind.inspect}"
+      end
+    end
 
     def default_agents
       {

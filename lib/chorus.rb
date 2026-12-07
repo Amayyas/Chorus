@@ -8,6 +8,7 @@ require_relative "chorus/agents/coder_agent"
 require_relative "chorus/agents/research_agent"
 require_relative "chorus/context"
 require_relative "chorus/router"
+require_relative "chorus/llm_router"
 require_relative "chorus/orchestrator"
 
 # Chorus is a Ruby framework for orchestrating multiple specialized LLM
