@@ -12,6 +12,7 @@ conversation that produced it is gone, and so a later change can say
 | [0001](0001-slice-context-instead-of-replaying-history.md) | Slice context per agent instead of replaying the full history | Accepted |
 | [0002](0002-route-by-keyword-matching-in-the-mvp.md) | Route messages by keyword matching in the MVP | Accepted |
 | [0003](0003-cap-context-slices-by-turn-count.md) | Cap context slices by turn count, folding older turns into a summary | Accepted |
+| [0004](0004-call-the-api-through-the-official-ruby-sdk.md) | Call the Anthropic API through the official Ruby SDK | Accepted |
 
 ## When to write one
 
