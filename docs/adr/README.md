@@ -1,0 +1,33 @@
+# Architecture Decision Records
+
+Short records of significant design decisions in Chorus: what was decided,
+why, and what was given up. They exist so the reasoning survives after the
+conversation that produced it is gone, and so a later change can say
+"this supersedes 0003" instead of quietly undoing it.
+
+## Index
+
+| #    | Decision | Status |
+|------|----------|--------|
+| [0001](0001-slice-context-instead-of-replaying-history.md) | Slice context per agent instead of replaying the full history | Accepted |
+| [0002](0002-route-by-keyword-matching-in-the-mvp.md) | Route messages by keyword matching in the MVP | Accepted |
+| [0003](0003-cap-context-slices-by-turn-count.md) | Cap context slices by turn count, folding older turns into a summary | Accepted |
+
+## When to write one
+
+Write an ADR **before implementing** a change that alters how Chorus works
+rather than just what it does — for example how context is sliced, how
+messages are routed, how agents hand off, or where state is stored. A bug
+fix or a new agent following an existing pattern doesn't need one.
+
+## How
+
+1. Copy [template.md](template.md) to `NNNN-short-title.md`, using the next
+   number.
+2. Open it in its own `docs:` PR, linked to the issue it decides. Discussion
+   happens on the PR; merge it with status **Accepted**.
+3. Add it to the index above.
+
+ADRs are not edited after they're accepted, except to update **Status**. To
+change a decision, write a new ADR and mark the old one
+**Superseded by NNNN**.
