@@ -82,6 +82,29 @@ context = Chorus::Context.new(max_own_turns: 10, max_summary_subjects: 20)
 orchestrator = Chorus::Orchestrator.new(context: context)
 ```
 
+### When a call fails
+
+`handle` raises instead of returning something that isn't a real answer:
+
+- `Chorus::RefusalError`: the model declined the request (`#category` and
+  `#explanation` come from the API and may be `nil`).
+- `Chorus::TruncatedResponseError`: the answer was cut off at `max_tokens`
+  or by the context window.
+- `Chorus::APIError`: the API returned an HTTP error.
+
+The first two share the base class `Chorus::ResponseError`, which exposes
+`#stop_reason` and `#partial_text` (whatever text came back, which is not a
+usable answer). A failed turn is not recorded in the context, so the same
+message can simply be retried:
+
+```ruby
+begin
+  result = orchestrator.handle("Summarize this design doc")
+rescue Chorus::ResponseError => e
+  warn "No answer (#{e.stop_reason}): #{e.message}"
+end
+```
+
 ## Running the tests
 
 ```bash

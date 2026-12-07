@@ -39,7 +39,14 @@ MESSAGES.each_with_index do |message, index|
   puts "Agent chosen by the router: #{agent_name}"
   puts "Context slice size sent: #{context_slice.size} message(s)"
 
-  result = orchestrator.handle(message)
+  begin
+    result = orchestrator.handle(message)
+  rescue Chorus::ResponseError, Chorus::APIError => e
+    # Nothing is recorded in the context for a failed turn, so the
+    # conversation can carry on with the next message.
+    puts "No answer for this message: #{e.message}"
+    next
+  end
 
   puts "Agent response:"
   puts result[:response]
