@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "tmpdir"
+
 RSpec.describe Chorus::Orchestrator do
   let(:client) { instance_double(Chorus::Client) }
 
@@ -137,6 +139,39 @@ RSpec.describe Chorus::Orchestrator do
       orchestrator.handle("There's a bug in my code")
 
       expect(orchestrator.context.full_history.map(&:content)).to eq(["There's a bug in my code", "fixed"])
+    end
+  end
+
+  describe "with a saved conversation" do
+    let(:tmpdir) { Dir.mktmpdir("chorus-orchestrator") }
+    let(:store) { Chorus::Stores::FileStore.new(File.join(tmpdir, "conversations")) }
+
+    after { FileUtils.rm_rf(tmpdir) }
+
+    before { Chorus.configure { |config| config.store = store } }
+
+    it "continues the conversation in a new orchestrator, as after a restart" do
+      described_class.new(client: client, conversation_id: "abc").handle("There's a bug in my code")
+
+      later = described_class.new(client: client, conversation_id: "abc")
+      later.handle("Now add tests for the code")
+
+      expect(later.context.full_history.map(&:content)).to eq(
+        ["There's a bug in my code", "mocked response", "Now add tests for the code", "mocked response"]
+      )
+      expect(client).to have_received(:chat).with(
+        system_prompt: anything,
+        messages: [
+          { role: "user", content: "There's a bug in my code" },
+          { role: "assistant", content: "mocked response" },
+          { role: "user", content: "Now add tests for the code" }
+        ]
+      )
+    end
+
+    it "rejects both a context and a conversation id" do
+      expect { described_class.new(client: client, context: Chorus::Context.new, conversation_id: "abc") }
+        .to raise_error(ArgumentError, "pass either context: or conversation_id:, not both")
     end
   end
 

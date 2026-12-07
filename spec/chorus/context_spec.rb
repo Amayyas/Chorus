@@ -186,6 +186,109 @@ RSpec.describe Chorus::Context do
     end
   end
 
+  # ADR 0008. A plain in-memory store stands in for FileStore, so these
+  # stay filesystem-free; FileStore has its own spec.
+  describe "with a store" do
+    let(:store_class) do
+      Class.new do
+        attr_reader :saved
+
+        def initialize = @saved = Hash.new { |hash, id| hash[id] = [] }
+        def load(id) = saved[id].map { |message| message.transform_keys(&:to_s) }
+        def append(id, messages) = saved[id].concat(messages)
+      end
+    end
+    let(:store) { store_class.new }
+
+    def saved_context = described_class.new(store: store, conversation_id: "abc")
+
+    it "saves each exchange through the store, in one append" do
+      allow(store).to receive(:append).and_call_original
+
+      saved_context.record_turn(user_message: "Fix my bug", response: "Fixed", agent: :coder)
+
+      expect(store).to have_received(:append).once.with(
+        "abc",
+        [
+          { role: "user", content: "Fix my bug", agent: nil, timestamp: match(/\A\d{4}-\d\d-\d\dT.*Z\z/) },
+          { role: "assistant", content: "Fixed", agent: "coder", timestamp: match(/Z\z/) }
+        ]
+      )
+    end
+
+    it "saves a single message added with add_message" do
+      saved_context.add_message(role: :user, content: "Hello")
+
+      expect(store.saved["abc"].map { |message| message[:content] }).to eq(["Hello"])
+    end
+
+    it "loads the saved history when created, so a new context continues the conversation" do
+      saved_context.record_turn(user_message: "Write a sort function", response: "Here it is", agent: :coder)
+
+      reloaded = saved_context
+
+      expect(reloaded.full_history).to match(
+        [
+          have_attributes(role: :user, content: "Write a sort function", agent: nil, timestamp: kind_of(Time)),
+          have_attributes(role: :assistant, content: "Here it is", agent: :coder)
+        ]
+      )
+      expect(reloaded.slice_for(:coder, "Add tests")).to include({ role: "assistant", content: "Here it is" })
+      expect(reloaded.last_agent).to eq(:coder)
+    end
+
+    it "keeps timestamps to the microsecond" do
+      original = saved_context.tap { |context| context.add_message(role: :user, content: "Hi") }
+
+      expect(saved_context.full_history.first.timestamp).to eq(original.full_history.first.timestamp.round(6))
+    end
+
+    it "records nothing in memory when the store fails" do
+      context = saved_context
+      allow(store).to receive(:append).and_raise(Errno::ENOSPC)
+
+      expect { context.record_turn(user_message: "Hi", response: "Hello", agent: :research) }
+        .to raise_error(Errno::ENOSPC)
+      expect(context.full_history).to be_empty
+    end
+
+    it "has the conversation id" do
+      expect(saved_context.conversation_id).to eq("abc")
+    end
+
+    it "uses Chorus.configuration.store by default" do
+      Chorus.configure { |config| config.store = store }
+
+      described_class.new(conversation_id: "abc").add_message(role: :user, content: "Hi")
+
+      expect(store.saved["abc"].size).to eq(1)
+    end
+
+    it "stays in memory without a conversation id, even with a store configured" do
+      Chorus.configure { |config| config.store = store }
+      allow(store).to receive(:append)
+
+      described_class.new.add_message(role: :user, content: "Hi")
+
+      expect(store).not_to have_received(:append)
+    end
+
+    it "rejects a conversation id with no store" do
+      expect { described_class.new(conversation_id: "abc") }
+        .to raise_error(ArgumentError, /conversation_id needs a store/)
+    end
+
+    it "accepts symbol keys from a store's load" do
+      symbol_store = instance_double(Chorus::Stores::FileStore, load: [
+                                       { role: "user", content: "Hi", agent: nil, timestamp: "2026-12-07T15:02:11Z" }
+                                     ])
+
+      context = described_class.new(store: symbol_store, conversation_id: "abc")
+
+      expect(context.full_history.first).to have_attributes(role: :user, content: "Hi")
+    end
+  end
+
   describe ".new" do
     it "defaults to 5 own turns and 10 summary subjects" do
       expect(context).to have_attributes(max_own_turns: 5, max_summary_subjects: 10)

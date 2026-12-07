@@ -38,6 +38,11 @@ module Chorus
     # @return [Integer] how many subjects each summary line lists at most
     attr_accessor :max_summary_subjects
 
+    # @return [#load, #append, nil] where conversations are saved, e.g. a
+    #   Chorus::Stores::FileStore (ADR 0008); used by a Context created with
+    #   a conversation_id. nil keeps history in memory only.
+    attr_accessor :store
+
     # @return [Symbol] which router a default Orchestrator uses: :keyword
     #   (Chorus::Router, no API call) or :llm (Chorus::LLMRouter, see ADR 0006)
     attr_accessor :router
@@ -52,6 +57,7 @@ module Chorus
       @max_own_turns = Context::DEFAULT_MAX_OWN_TURNS
       @max_summary_subjects = Context::DEFAULT_MAX_SUMMARY_SUBJECTS
       @router = :keyword
+      @store = nil
     end
   end
 
