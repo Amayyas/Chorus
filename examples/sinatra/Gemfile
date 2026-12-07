@@ -1,0 +1,10 @@
+# frozen_string_literal: true
+
+source "https://rubygems.org"
+
+# This checkout of Chorus. In your own app: gem "chorus-llm", "~> 0.6"
+gem "chorus-llm", path: "../.."
+
+gem "puma", "~> 8.1"
+gem "rackup", "~> 2.3"
+gem "sinatra", "~> 4.2"
