@@ -18,3 +18,4 @@ gem "rubocop-performance", "~> 1.24"
 gem "rubocop-rspec", "~> 3.6"
 gem "simplecov", "~> 1.0", require: false
 gem "simplecov-cobertura", "~> 4.0", require: false
+gem "webmock", "~> 3.25", require: false

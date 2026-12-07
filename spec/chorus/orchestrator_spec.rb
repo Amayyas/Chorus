@@ -47,7 +47,7 @@ RSpec.describe Chorus::Orchestrator do
   end
 
   context "when the agent's call fails" do
-    let(:refusal) { Chorus::RefusalError.new(stop_details: nil, partial_text: "") }
+    let(:refusal) { Chorus::RefusalError.new(partial_text: "") }
 
     it "lets the error reach the caller" do
       allow(client).to receive(:chat).and_raise(refusal)
