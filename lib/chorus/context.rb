@@ -76,6 +76,11 @@ module Chorus
     # turn; consecutive same-role turns are merged server-side, so we don't
     # need to strictly alternate roles here.
     #
+    # Every `content` is a plain String. Keep it that way: since API version
+    # 2026-10-21, a `text` block with `citations` in a `user` turn is a 400,
+    # so forwarding one agent's raw response blocks into another's input
+    # (e.g. for explicit handoff, #17) would need the citations stripped.
+    #
     # @param agent_name [Symbol] the agent about to handle `task`, e.g. :coder
     # @param task [String] the current user message
     # @return [Array<Hash>] messages shaped as `{role:, content:}`, ready for `Chorus::Client#chat`

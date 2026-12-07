@@ -3,15 +3,25 @@
 RSpec.describe Chorus::Client do
   subject(:client) { described_class.new(api_key: "test-key") }
 
+  # Every Net::HTTP::Post that `chat` sends, for asserting on headers/body.
+  let(:sent_requests) { [] }
+
   # Stubs the HTTP round-trip so `chat` sees `body` as the API's JSON
-  # response. Only the response side is faked here; asserting on the request
-  # shape is the job of the HTTP-contract specs tracked in #9.
+  # response, and records the outgoing request in `sent_requests`.
   def stub_response(body)
     response = Net::HTTPOK.new("1.1", "200", "OK")
     allow(response).to receive(:body).and_return(JSON.generate(body))
 
-    http = instance_double(Net::HTTP, :use_ssl= => true, request: response)
+    http = instance_double(Net::HTTP, :use_ssl= => true)
+    allow(http).to receive(:request) do |request|
+      sent_requests << request
+      response
+    end
     allow(Net::HTTP).to receive(:new).and_return(http)
+  end
+
+  def sent_body
+    JSON.parse(sent_requests.last.body)
   end
 
   def stub_response_content(blocks, stop_reason: "end_turn")
@@ -75,6 +85,16 @@ RSpec.describe Chorus::Client do
       stub_response_content([{ type: "text", text: "Done" }], stop_reason: "stop_sequence")
 
       expect(chat).to eq("Done")
+    end
+  end
+
+  describe "the request #chat sends" do
+    before { stub_response_content([{ type: "text", text: "ok" }]) }
+
+    it "uses Anthropic API version 2026-10-21" do
+      chat
+
+      expect(sent_requests.last["anthropic-version"]).to eq("2026-10-21")
     end
   end
 
