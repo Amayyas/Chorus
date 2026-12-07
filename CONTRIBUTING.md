@@ -64,6 +64,14 @@ commit prefixes to decide the next version and generate the changelog.
 Keep the type honest — a `fix:` on something that isn't a user-facing bug
 fix (e.g. a CI tweak) will trigger a release nobody asked for.
 
+**Every commit counts.** PRs are merged by rebasing: each commit lands on
+`main` as-is, and release-please lists each `feat:`/`fix:` commit in the
+changelog. Before merge, fold "wip", "fix typo" or "address review" commits
+into the commit they belong to, so each one that remains is a meaningful
+Conventional Commit. The PR title isn't used for versioning — only the
+commits are. (Merge commits and squash merging are disabled: a merge commit
+repeats the PR title, which release-please would count as a second entry.)
+
 ## Pull request process
 
 1. Fork or branch, make your change.
