@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/Amayyas/Chorus/compare/v0.15.0...v0.16.0) (2026-12-08)
+
+
+### Features
+
+* summarize long conversations in layers, saving finished summaries in the store ([cee2245](https://github.com/Amayyas/Chorus/commit/cee22458046e02581202e68a78139b5636dc2a55))
+
 ## [0.15.0](https://github.com/Amayyas/Chorus/compare/v0.14.0...v0.15.0) (2026-12-08)
 
 
