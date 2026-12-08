@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/Amayyas/Chorus/compare/v0.11.0...v0.12.0) (2026-12-08)
+
+
+### Features
+
+* add Orchestrator#plan, which splits a request across several agents ([e0b1c26](https://github.com/Amayyas/Chorus/commit/e0b1c26923cb7b2830abf9c4f04f2d101639d69f)), closes [#12](https://github.com/Amayyas/Chorus/issues/12)
+
 ## [0.11.0](https://github.com/Amayyas/Chorus/compare/v0.10.0...v0.11.0) (2026-12-08)
 
 
