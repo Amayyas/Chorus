@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/Amayyas/Chorus/compare/v0.12.0...v0.13.0) (2026-12-08)
+
+
+### Features
+
+* add a writer agent for emails, essays, articles and rewrites ([ba9fec5](https://github.com/Amayyas/Chorus/commit/ba9fec509d3780c434d76fc5c83013fa1de70e17)), closes [#14](https://github.com/Amayyas/Chorus/issues/14)
+
 ## [0.12.0](https://github.com/Amayyas/Chorus/compare/v0.11.0...v0.12.0) (2026-12-08)
 
 
