@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/Amayyas/Chorus/compare/v0.14.0...v0.15.0) (2026-12-08)
+
+
+### Features
+
+* keep a running summary of the conversation with a small model (opt-in) ([dbffe6d](https://github.com/Amayyas/Chorus/commit/dbffe6d7d1f4c4de038e54c289a8681a193dd03b)), closes [#16](https://github.com/Amayyas/Chorus/issues/16)
+
 ## [0.14.0](https://github.com/Amayyas/Chorus/compare/v0.13.0...v0.14.0) (2026-12-08)
 
 
