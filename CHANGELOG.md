@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/Amayyas/Chorus/compare/v0.16.0...v0.17.0) (2026-12-08)
+
+
+### Features
+
+* report the tokens each message used, per call and per model ([a11aac1](https://github.com/Amayyas/Chorus/commit/a11aac1c204087ba1d9cb00dd72a9aa788039a3d))
+
 ## [0.16.0](https://github.com/Amayyas/Chorus/compare/v0.15.0...v0.16.0) (2026-12-08)
 
 
