@@ -20,6 +20,7 @@ matcher:
     - Chorus::LLMRouter
     - Chorus::Stores::FileStore
     - Chorus::Agents::PlannerAgent
+    - Chorus::Agents::PlannerAgent::PlanReader
     - Chorus::Client::Completion
     - Chorus::Handoff
     - Chorus::LayeredSummary
@@ -27,3 +28,4 @@ matcher:
     - Chorus::Transcript
     - Chorus::Usage
     - Chorus::Usage::Call
+    - Chorus::StepRunner

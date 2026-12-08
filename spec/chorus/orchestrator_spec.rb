@@ -304,7 +304,9 @@ RSpec.describe Chorus::Orchestrator do
 
   describe "#plan" do
     let(:request) { "Explain the Luhn checksum, then implement it in Ruby" }
-    let(:steps) { [{ agent: "research", task: "Explain Luhn" }, { agent: "coder", task: "Implement Luhn" }] }
+    let(:steps) do
+      [{ agent: "research", task: "Explain Luhn", after: [] }, { agent: "coder", task: "Implement Luhn", after: [1] }]
+    end
 
     # The planning call answers with `steps`, the answer call with "final
     # answer", and every step with its task's result.
@@ -331,10 +333,38 @@ RSpec.describe Chorus::Orchestrator do
       expect(orchestrator.plan(request)).to match(
         agent: :planner,
         response: "final answer",
-        steps: [{ agent: :research, task: "Explain Luhn", response: "result of Explain Luhn" },
-                { agent: :coder, task: "Implement Luhn", response: "result of Implement Luhn" }],
+        steps: [{ agent: :research, task: "Explain Luhn", after: [], response: "result of Explain Luhn" },
+                { agent: :coder, task: "Implement Luhn", after: [1], response: "result of Implement Luhn" }],
         usage: an_instance_of(Chorus::Usage)
       )
+    end
+
+    it "runs steps that don't need each other at the same time" do
+      steps.replace([{ agent: "research", task: "Explain Luhn", after: [] },
+                     { agent: "coder", task: "Implement Luhn", after: [] }])
+      coder_done = Queue.new
+      allow(client).to receive(:chat).with(hash_including(system_prompt: Chorus::Agents::CoderAgent::SYSTEM_PROMPT)) do
+        coder_done << true
+        "code"
+      end
+      allow(client).to receive(:chat)
+        .with(hash_including(system_prompt: Chorus::Agents::ResearchAgent::SYSTEM_PROMPT)) do
+        coder_done.pop(timeout: 5) ? "explained while the coder worked" : "explained alone"
+      end
+
+      expect(orchestrator.plan(request)[:steps].map { |step| step[:response] })
+        .to eq(["explained while the coder worked", "code"])
+    end
+
+    it "gives a step only the results of the steps it lists" do
+      steps.replace([{ agent: "research", task: "Explain Luhn", after: [] },
+                     { agent: "research", task: "List card brands", after: [] },
+                     { agent: "coder", task: "Implement Luhn", after: [1] }])
+      orchestrator.plan(request)
+
+      _prompt, coder_slice = step_calls.find { |prompt, _| prompt == Chorus::Agents::CoderAgent::SYSTEM_PROMPT }
+      expect(coder_slice.last[:content]).to include("result of Explain Luhn")
+      expect(coder_slice.last[:content]).not_to include("List card brands")
     end
 
     it "plans from the planner's slice, over this orchestrator's agents and their descriptions" do
@@ -381,7 +411,7 @@ RSpec.describe Chorus::Orchestrator do
       end.new
       router = instance_double(Chorus::Router, route: :custom)
       orchestrator = described_class.new(client: client, router: router, agents: { custom: custom })
-      steps.replace([{ agent: "custom", task: "Do it" }])
+      steps.replace([{ agent: "custom", task: "Do it", after: [] }])
 
       orchestrator.handle("Earlier custom request")
       orchestrator.plan(request)
@@ -405,7 +435,7 @@ RSpec.describe Chorus::Orchestrator do
     end
 
     it "lets a step's agent build its own view, as the memory agent does" do
-      steps.replace([{ agent: "memory", task: "List what I asked" }])
+      steps.replace([{ agent: "memory", task: "List what I asked", after: [] }])
       orchestrator.plan(request)
 
       _prompt, slice = step_calls.last
@@ -413,7 +443,7 @@ RSpec.describe Chorus::Orchestrator do
     end
 
     it "uses a one-step plan's result as the answer, without another call" do
-      steps.replace([{ agent: "coder", task: "Implement Luhn" }])
+      steps.replace([{ agent: "coder", task: "Implement Luhn", after: [] }])
 
       expect(orchestrator.plan(request)[:response]).to eq("result of Implement Luhn")
       expect(client).to have_received(:chat).twice
@@ -428,7 +458,7 @@ RSpec.describe Chorus::Orchestrator do
 
     it "uses the planner it was given" do
       planner = Chorus::Agents::PlannerAgent.new(client: client, agents: { coder: "Writes code." }, max_steps: 1)
-      steps.replace([{ agent: "coder", task: "Implement Luhn" }])
+      steps.replace([{ agent: "coder", task: "Implement Luhn", after: [] }])
 
       expect(described_class.new(client: client, planner: planner).plan(request)[:steps].size).to eq(1)
       expect(client).to have_received(:chat).with(hash_including(system_prompt: planner.system_prompt))
@@ -465,7 +495,9 @@ RSpec.describe Chorus::Orchestrator do
         zero = Chorus::Usage::FIELDS.to_h { |field| [field, 0] }
         Chorus::Usage.record(Chorus::Usage::Call.new(purpose: purpose, agent: agent, model: "m", **zero,
                                                      input_tokens: 10))
-        output_schema ? { steps: [{ agent: "research", task: "A" }, { agent: "coder", task: "B" }] }.to_json : "ok"
+        next "ok" unless output_schema
+
+        { steps: [{ agent: "research", task: "A", after: [] }, { agent: "coder", task: "B", after: [1] }] }.to_json
       end
     end
 
