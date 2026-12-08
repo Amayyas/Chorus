@@ -66,6 +66,13 @@ RSpec.describe Chorus::LLMRouter do
 
       expect(sent_request[:max_tokens]).to eq(described_class::MAX_TOKENS)
     end
+
+    it "reports its call's usage as routing" do
+      answer('{"agent": "coder"}')
+      router.route("Fix this")
+
+      expect(sent_request[:purpose]).to eq(:router)
+    end
   end
 
   describe "#route when the routing call fails" do

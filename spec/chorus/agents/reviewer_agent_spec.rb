@@ -69,7 +69,7 @@ RSpec.describe Chorus::Agents::ReviewerAgent do
     it "sends the exchange with its own system prompt and no tools" do
       slice = [{ role: "user", content: "<answer agent=\"coder\">...</answer>" }]
       allow(client).to receive(:chat)
-        .with(system_prompt: agent.system_prompt, messages: slice)
+        .with(system_prompt: agent.system_prompt, messages: slice, agent: agent.name)
         .and_return("One problem: ...")
 
       expect(agent.call(slice)).to eq("One problem: ...")

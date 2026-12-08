@@ -48,7 +48,7 @@ RSpec.describe Chorus::Agents::MemoryAgent do
     it "sends the transcript with its own system prompt and no tools" do
       transcript = [{ role: "user", content: "<transcript>...</transcript>" }]
       allow(client).to receive(:chat)
-        .with(system_prompt: agent.system_prompt, messages: transcript)
+        .with(system_prompt: agent.system_prompt, messages: transcript, agent: agent.name)
         .and_return("You asked about the parser.")
 
       expect(agent.call(transcript)).to eq("You asked about the parser.")

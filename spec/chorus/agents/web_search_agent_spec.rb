@@ -29,7 +29,7 @@ RSpec.describe Chorus::Agents::WebSearchAgent do
     it "sends its tools along with its system prompt and the context slice" do
       context_slice = [{ role: "user", content: "What's the latest Ruby release?" }]
       allow(client).to receive(:chat)
-        .with(system_prompt: agent.system_prompt, messages: context_slice, tools: agent.tools)
+        .with(system_prompt: agent.system_prompt, messages: context_slice, tools: agent.tools, agent: :web)
         .and_return("Ruby 3.5, released in December. Source: https://www.ruby-lang.org")
 
       expect(agent.call(context_slice)).to include("Ruby 3.5")
@@ -46,7 +46,8 @@ RSpec.describe Chorus::Agents::WebSearchAgent do
       agent.call(context_slice, extra_tools: [ask_agent], tool_handler: handler)
 
       expect(client).to have_received(:chat).with(system_prompt: agent.system_prompt, messages: context_slice,
-                                                  tools: [*agent.tools, ask_agent], tool_handler: handler)
+                                                  tools: [*agent.tools, ask_agent], tool_handler: handler,
+                                                  agent: :web)
     end
   end
 end

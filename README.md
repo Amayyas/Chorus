@@ -55,13 +55,13 @@ require "chorus"
 orchestrator = Chorus::Orchestrator.new
 
 result = orchestrator.handle("There's a bug in my sort function")
-# => { agent: :coder, response: "..." }
+# => { agent: :coder, response: "...", usage: #<Chorus::Usage ...> }
 
 result = orchestrator.handle("What is the capital of France?")
-# => { agent: :research, response: "..." }
+# => { agent: :research, response: "...", usage: #<Chorus::Usage ...> }
 
 result = orchestrator.handle("What's the latest news on the Mars mission?")
-# => { agent: :web, response: "... (with source URLs)" }
+# => { agent: :web, response: "... (with source URLs)", usage: #<Chorus::Usage ...> }
 ```
 
 Under the hood, on every call:
@@ -147,6 +147,8 @@ useful in tests. The settings:
 - `handoffs` (default `false`): `true` lets the agent answering a message
   consult another agent partway through (see
   [Letting agents consult each other](#letting-agents-consult-each-other)).
+- `on_usage` (default `nil`): receives what each API call used, as it ends
+  (see [Counting tokens](#counting-tokens)).
 
 Calls go through Anthropic's official Ruby SDK (the `anthropic` gem), so
 credentials can also come from `ANTHROPIC_AUTH_TOKEN` or an `ant auth login`
@@ -496,6 +498,50 @@ accepts `previous_agent:`, it receives the agent that answered the last
 turn. [ADR 0006](docs/adr/0006-route-with-a-small-model-as-an-opt-in.md)
 explains the design.
 
+### Counting tokens
+
+One message can take several API calls: the agent's own, and with the
+opt-ins on, routing, summaries and consulted agents; a plan adds the
+planning call and every step. The result of `handle` and `plan` counts
+them all in `usage:`:
+
+```ruby
+result = orchestrator.handle("There's a bug in my sort function")
+usage = result[:usage]
+
+usage.input_tokens            # => 2_310, over every call
+usage.output_tokens           # => 845
+usage.cache_read_input_tokens # => 0
+usage.web_search_requests     # => 0
+usage.by_model                # => { "claude-opus-5-5" => { input_tokens: 2_310, ... } }
+usage.calls
+# => [#<data Chorus::Usage::Call purpose=:agent, agent=:coder, model="claude-opus-5-5",
+#      input_tokens=2310, output_tokens=845, ...>]
+```
+
+- **Each call** gives its `purpose` (`:agent`, `:plan`, `:router`,
+  `:summary` or `:merge`), the `agent` behind it, and the `model` that
+  actually answered. A call partly answered by a refusal fallback model
+  gives one entry per model.
+- **Tokens, not dollars:** multiply `by_model` by your own price table.
+  Chorus ships none, since prices change between releases.
+- **To log every call**, including those of a message that then failed
+  (they were billed all the same), set a callback:
+
+  ```ruby
+  Chorus.configure do |config|
+    config.on_usage = ->(call) { Rails.logger.info("claude #{call.to_h}") }
+  end
+  ```
+
+- **Around several messages**, `Chorus::Usage.collect { ... }` returns the
+  usage of every call made in the block, including in threads it starts.
+- `usage.to_h` and `usage.to_json` give plain values, so a result can be
+  written out as JSON as is.
+
+[ADR 0015](docs/adr/0015-report-the-tokens-each-message-used.md) explains
+the design.
+
 ### When a call fails
 
 `handle` raises instead of returning something that isn't a real answer:
@@ -584,7 +630,8 @@ the plan, it prints each step's agent and task, then the planner's answer;
 for the handoff, the agents consulted, then the reply. With summaries on,
 it prints the summary the coder's next slice would open with, then two
 summaries of the conversation's halves merged into one, as a long
-conversation's are.
+conversation's are. After each answer it prints the tokens its calls used,
+and at the end the totals of every call, per model.
 
 ### In a web app
 
@@ -682,6 +729,7 @@ lib/chorus/
 ├── context.rb              # full history + slice_for (the core of the concept)
 ├── transcript.rb           # formats exchanges as "User: ..." / "coder: ..." lines
 ├── summarizer.rb           # opt-in: writes and merges summaries with a small model
+├── usage.rb                # what each message's API calls used, per call and per model
 ├── layered_summary.rb      # opt-in: blocks of 10 exchanges, merged 5 at a time
 ├── stores/
 │   ├── file_store.rb       # saves conversations (and their summaries) as JSON Lines files

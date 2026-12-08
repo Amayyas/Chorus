@@ -16,6 +16,10 @@ module Chorus
     # assistant turn, plus the last container id received, as the API
     # requires. One Completion per request; not shared across threads.
     class Completion
+      # @return [Array<BetaMessage>] every response received so far, oldest
+      #   first, even if `run` then raised
+      attr_reader :responses
+
       # @param params [Hash] the request's parameters, as the SDK takes them
       # @param tool_handler [#call, nil] see Client#chat
       # @param create_message [#call] sends params, returns the response
@@ -24,6 +28,7 @@ module Chorus
         @tool_handler = tool_handler
         @create_message = create_message
         @rounds = Hash.new(0)
+        @responses = []
       end
 
       # @return [Array(BetaMessage, String)] the last response, and the text
@@ -31,17 +36,21 @@ module Chorus
       # @raise [Chorus::TruncatedResponseError] if the model is still
       #   calling tools after MAX_TOOL_ROUNDS rounds
       def run
-        message = @create_message.call(@params)
+        message = request(@params)
         text = extract_text(message)
         while (params = continuation(message, text))
           @params = params
-          message = @create_message.call(params)
+          message = request(params)
           text += extract_text(message)
         end
         [message, text]
       end
 
       private
+
+      def request(params)
+        @create_message.call(params).tap { |message| @responses << message }
+      end
 
       # @return [Hash, nil] the params that continue the turn, or nil if it
       #   is over (Client#check_stop_reason then decides whether it finished)

@@ -77,7 +77,8 @@ RSpec.describe Chorus::Agents::PlannerAgent do
       expect(client).to have_received(:chat).with(
         system_prompt: planner.system_prompt, messages: slice, max_tokens: described_class::PLAN_MAX_TOKENS,
         output_schema: { type: "object", properties: { steps: { type: "array", items: step } },
-                         required: ["steps"], additionalProperties: false }
+                         required: ["steps"], additionalProperties: false },
+        purpose: :plan, agent: :planner
       )
     end
 
@@ -155,7 +156,8 @@ RSpec.describe Chorus::Agents::PlannerAgent do
                                             "<step number=\"1\" agent=\"research\">\n<task>\nExplain Luhn\n</task>\n" \
                                             "<result>\nIt doubles digits\n</result>\n</step>\n" \
                                             "<step number=\"2\" agent=\"coder\">\n<task>\nImplement it\n</task>\n" \
-                                            "<result>\ndef luhn?(n) = ...\n</result>\n</step>\n</steps>" }]
+                                            "<result>\ndef luhn?(n) = ...\n</result>\n</step>\n</steps>" }],
+        agent: :planner
       )
     end
   end

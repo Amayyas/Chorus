@@ -25,12 +25,12 @@ curl -s -X POST localhost:4567/conversations
 curl -s -X POST localhost:4567/conversations/6f1c…/messages \
   -H 'Content-Type: application/json' \
   -d '{"message": "There is a bug in my sort function"}'
-# => {"agent":"coder","response":"…"}
+# => {"agent":"coder","response":"…","usage":{"input_tokens":…,"output_tokens":…,"calls":[…],…}}
 
 curl -s -X POST localhost:4567/conversations/6f1c…/messages \
   -H 'Content-Type: application/json' \
   -d '{"message": "What is the capital of France?"}'
-# => {"agent":"research","response":"…"}
+# => {"agent":"research","response":"…","usage":{…}}
 
 # Read the whole conversation
 curl -s localhost:4567/conversations/6f1c…
