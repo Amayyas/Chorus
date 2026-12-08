@@ -246,6 +246,48 @@ you ask: a review costs one call, which sends one full answer.
 [ADR 0010](docs/adr/0010-review-the-previous-answer-on-request.md)
 explains the design.
 
+### Splitting a request across agents
+
+`handle` gives each message to one agent. When a request needs several,
+such as research and then code, call `plan` instead. A planner splits the
+request into steps, names an agent for each, runs them in order, then
+writes one answer from their results:
+
+```ruby
+result = orchestrator.plan("Explain how the Luhn checksum works, then write a Ruby method for it")
+result[:response] # => "The Luhn checksum doubles every second digit ... def luhn_valid?(number) ..."
+result[:steps]
+# => [{ agent: :research, task: "Explain how the Luhn checksum works", response: "..." },
+#     { agent: :coder, task: "Write a Ruby method that validates a number with Luhn", response: "..." }]
+```
+
+- **Each step sees** what its agent normally sees of the conversation,
+  plus your request and the full results of the steps before it, so the
+  coder can build on the research.
+- **The conversation records** your request and the final answer, as one
+  exchange by `:planner`. The steps aren't recorded.
+- **Cost:** one call to plan, one per step, and one to write the answer
+  (skipped when the plan has a single step). That's up to 7 calls one
+  after another, at most 5 of them steps. To allow fewer steps, pass your
+  own planner:
+
+  ```ruby
+  client = Chorus::Client.new
+  planner = Chorus::Agents::PlannerAgent.new(client: client, agents: Chorus::LLMRouter::DEFAULT_AGENTS,
+                                             max_steps: 3)
+  orchestrator = Chorus::Orchestrator.new(client: client, planner: planner)
+  ```
+
+- **Errors:** if the planner's answer can't be run (no steps, too many, or
+  an agent that doesn't exist), `plan` raises `Chorus::PlanningError`
+  before any step runs. As with `handle`, nothing is recorded when a call
+  fails, so you can retry, or send the message to `handle` instead.
+- **Routing:** no router ever starts a plan. You decide when a request is
+  worth the extra calls.
+
+[ADR 0011](docs/adr/0011-split-a-request-into-a-plan-on-request.md)
+explains the design.
+
 ### Searching the web
 
 The `:web` agent answers questions that need current information (news,
@@ -387,8 +429,8 @@ No test makes a network call — `Chorus::Client` is always mocked.
 ## Running the demo
 
 `examples/demo.rb` simulates an 8-message conversation across coding,
-research, web search, review and memory tasks, and makes REAL API calls
-(unlike the test suite).
+research, web search, review and memory tasks, then sends one request to
+`plan`. It makes REAL API calls (unlike the test suite).
 Requires `ANTHROPIC_API_KEY`:
 
 ```bash
@@ -396,7 +438,8 @@ ANTHROPIC_API_KEY="sk-ant-..." ruby examples/demo.rb
 ```
 
 For each message, the script prints the message received, the agent chosen
-by the router, the size of the context slice sent, and the response.
+by the router, the size of the context slice sent, and the response. For
+the plan, it prints each step's agent and task, then the planner's answer.
 
 ### In a web app
 
@@ -485,7 +528,8 @@ lib/chorus/
 │   ├── research_agent.rb   # :research — research, synthesis, factual Q&A
 │   ├── web_search_agent.rb # :web — current information, via server-side web search
 │   ├── memory_agent.rb     # :memory — questions about the conversation itself
-│   └── reviewer_agent.rb   # :reviewer — critiques the previous answer, on request
+│   ├── reviewer_agent.rb   # :reviewer — critiques the previous answer, on request
+│   └── planner_agent.rb    # Orchestrator#plan — splits a request into steps for the other agents
 ├── configuration.rb        # Chorus.configure: app-wide defaults
 ├── context.rb              # full history + slice_for (the core of the concept)
 ├── stores/
@@ -493,7 +537,7 @@ lib/chorus/
 │   └── message_format.rb   # how messages are written to and read from a store
 ├── router.rb               # default router: keyword matching, no API call
 ├── llm_router.rb           # opt-in router: asks a small model which agent
-└── orchestrator.rb         # entry point: handle(user_message)
+└── orchestrator.rb         # entry point: handle(user_message), plan(user_message)
 ```
 
 The reasoning behind the main design choices (why slicing instead of
@@ -555,6 +599,8 @@ intentionally does not include:
 
 - **Explicit agent handoff** — an agent cannot delegate to another mid-response;
   each message is handled by a single agent from start to finish.
+  `Orchestrator#plan` now splits a request across agents up front (see
+  [Splitting a request across agents](#splitting-a-request-across-agents)).
 - **LLM-generated summaries** — the other-agents summary in `slice_for` is a
   simple concatenation of truncated subjects, not an API call.
 

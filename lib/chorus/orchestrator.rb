@@ -8,6 +8,7 @@ require_relative "agents/research_agent"
 require_relative "agents/web_search_agent"
 require_relative "agents/memory_agent"
 require_relative "agents/reviewer_agent"
+require_relative "agents/planner_agent"
 
 module Chorus
   # Main entry point of Chorus. Ties together the Router, Context and Agents:
@@ -27,10 +28,15 @@ module Chorus
     # @param agents [Hash{Symbol => Chorus::Agent}] agent name => agent instance
     # @param conversation_id [String, nil] continue this saved conversation,
     #   through `Chorus.configuration.store` (ADR 0008)
+    # @param planner [Chorus::Agents::PlannerAgent, nil] used by #plan; by
+    #   default one over this orchestrator's agents, built on first use
     # @raise [ArgumentError] if `Chorus.configuration.router` is unknown, if
     #   both `context` and `conversation_id` are given, or if
     #   `conversation_id` is given with no store configured
-    def initialize(client: Chorus::Client.new, router: nil, context: nil, agents: nil, conversation_id: nil)
+    # Every parameter is an optional keyword with a default, so the count
+    # costs callers nothing.
+    def initialize(client: Chorus::Client.new, router: nil, context: nil, agents: nil, conversation_id: nil, # rubocop:disable Metrics/ParameterLists
+                   planner: nil)
       raise ArgumentError, "pass either context: or conversation_id:, not both" if context && conversation_id
 
       @client = client
@@ -38,6 +44,7 @@ module Chorus
       @agents = agents || default_agents
       @router = router || default_router
       @router_takes_previous_agent = takes_previous_agent?(@router)
+      @planner = planner
     end
 
     # The turn (user message + response) is recorded in the context only once
@@ -64,7 +71,47 @@ module Chorus
       { agent: agent_name, response: response }
     end
 
+    # Splits `user_message` into steps for several agents and answers it
+    # from their results (ADR 0011). Never chosen by a router: call it when
+    # a request needs more than one agent ("research X, then write code for
+    # it").
+    #
+    # One call plans the steps; each step then runs in order, its agent
+    # seeing its usual view of the conversation plus the earlier steps'
+    # results; a last call writes the answer (skipped for a one-step plan).
+    # Only the user's message and that answer are recorded, as one exchange
+    # by :planner, once everything has succeeded.
+    #
+    # @param user_message [String] the request to plan
+    # @return [Hash] `{agent: :planner, response: String, steps: [{agent:,
+    #   task:, response:}, ...]}`
+    # @raise [Chorus::PlanningError] if the plan can't be run
+    # @raise [Chorus::APIError, Chorus::ResponseError] if a call fails
+    def plan(user_message)
+      planner = self.planner
+      steps = planner.plan(@context.slice_for(planner.name, user_message))
+      done = steps.each_with_object([]) do |step, results|
+        results << step.merge(response: run_step(planner, user_message, results, step))
+      end
+      response = done.one? ? done.first[:response] : planner.answer(user_message, done)
+
+      @context.record_turn(user_message: user_message, response: response, agent: planner.name)
+
+      { agent: planner.name, response: response, steps: done }
+    end
+
+    # @return [Chorus::Agents::PlannerAgent] the planner #plan uses
+    def planner
+      @planner ||= Chorus::Agents::PlannerAgent.new(client: @client, agents: @agents.transform_values(&:description))
+    end
+
     private
+
+    def run_step(planner, user_message, done, step)
+      agent = @agents.fetch(step[:agent])
+      task = planner.step_task(user_message, done, step[:task])
+      agent.call(slice_for(agent, step[:agent], task))
+    end
 
     # The agent builds its own view if it can (Agent#slice_from); a custom
     # agent object that can't gets the usual slice.

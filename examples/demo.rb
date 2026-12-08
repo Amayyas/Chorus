@@ -26,6 +26,11 @@ MESSAGES = [
   "Can you recall the questions I asked you earlier, apart from the programming ones?"
 ].freeze
 
+# Sent to Orchestrator#plan rather than handle: the planner splits it into
+# steps for several agents, then writes one answer from their results.
+PLAN_REQUEST = "Explain how the Luhn checksum works, then write a Ruby method that " \
+               "checks a card number with it."
+
 def separator
   puts "-" * 80
 end
@@ -58,6 +63,19 @@ MESSAGES.each_with_index do |message, index|
 
   puts "Agent response:"
   puts result[:response]
+end
+
+separator
+puts "Plan request: #{PLAN_REQUEST}"
+begin
+  result = orchestrator.plan(PLAN_REQUEST)
+  result[:steps].each_with_index do |step, index|
+    puts "Step #{index + 1}, by #{step[:agent]}: #{step[:task]}"
+  end
+  puts "Answer written by the planner:"
+  puts result[:response]
+rescue Chorus::PlanningError, Chorus::ResponseError, Chorus::APIError => e
+  puts "No answer for this plan: #{e.message}"
 end
 
 separator

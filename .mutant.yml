@@ -9,7 +9,8 @@ integration:
 
 # Scoped to the classes with real conditional logic and behavioral specs.
 # Deliberately excludes Chorus::Agent and the concrete agent subclasses —
-# thin wrappers with no branching logic of their own.
+# thin wrappers with no branching logic of their own — except the planner,
+# which checks the plans its model returns.
 matcher:
   subjects:
     - Chorus::Router
@@ -18,3 +19,4 @@ matcher:
     - Chorus::Client
     - Chorus::LLMRouter
     - Chorus::Stores::FileStore
+    - Chorus::Agents::PlannerAgent

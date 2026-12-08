@@ -173,6 +173,159 @@ RSpec.describe Chorus::Orchestrator do
     end
   end
 
+  describe "#plan" do
+    let(:request) { "Explain the Luhn checksum, then implement it in Ruby" }
+    let(:steps) { [{ agent: "research", task: "Explain Luhn" }, { agent: "coder", task: "Implement Luhn" }] }
+
+    # The planning call answers with `steps`, the answer call with "final
+    # answer", and every step with its task's result.
+    before do
+      allow(client).to receive(:chat) do |system_prompt:, messages:, **options|
+        if options[:output_schema] then { steps: steps }.to_json
+        elsif system_prompt == Chorus::Agents::PlannerAgent::ANSWER_PROMPT then "final answer"
+        else "result of #{messages.last[:content][%r{<task>\n(.*)\n</task>\z}, 1]}"
+        end
+      end
+    end
+
+    # [system_prompt, messages] of every call made to an agent for a step
+    def step_calls
+      calls = []
+      expect(client).to have_received(:chat).at_least(:once) do |system_prompt:, messages:, **options|
+        planner_call = options[:output_schema] || system_prompt == Chorus::Agents::PlannerAgent::ANSWER_PROMPT
+        calls << [system_prompt, messages] unless planner_call
+      end
+      calls
+    end
+
+    it "runs each step with the agent the planner named, then answers from their results" do
+      expect(orchestrator.plan(request)).to eq(
+        agent: :planner,
+        response: "final answer",
+        steps: [{ agent: :research, task: "Explain Luhn", response: "result of Explain Luhn" },
+                { agent: :coder, task: "Implement Luhn", response: "result of Implement Luhn" }]
+      )
+    end
+
+    it "plans from the planner's slice, over this orchestrator's agents and their descriptions" do
+      orchestrator.plan(request)
+
+      expect(orchestrator.planner.agents).to eq(Chorus::LLMRouter::DEFAULT_AGENTS)
+      expect(client).to have_received(:chat)
+        .with(hash_including(system_prompt: orchestrator.planner.system_prompt,
+                             messages: [{ role: "user", content: request }]))
+    end
+
+    it "shows the planner its own earlier plans in full" do
+      orchestrator.plan(request)
+      orchestrator.plan("Now add tests for it")
+
+      expect(client).to have_received(:chat).with(hash_including(
+                                                    output_schema: anything,
+                                                    messages: [{ role: "user", content: request },
+                                                               { role: "assistant", content: "final answer" },
+                                                               { role: "user", content: "Now add tests for it" }]
+                                                  ))
+    end
+
+    it "gives the answer call the original request" do
+      orchestrator.plan(request)
+
+      expect(client).to have_received(:chat).with(
+        system_prompt: Chorus::Agents::PlannerAgent::ANSWER_PROMPT,
+        messages: [{ role: "user", content: a_string_starting_with("<request>\n#{request}\n</request>") }]
+      )
+    end
+
+    it "gives a custom agent object without slice_from its own usual slice" do
+      custom = Class.new do
+        attr_reader :slices
+
+        def description = "Does custom things."
+
+        def call(slice)
+          (@slices ||= []) << slice
+          "custom result"
+        end
+      end.new
+      router = instance_double(Chorus::Router, route: :custom)
+      orchestrator = described_class.new(client: client, router: router, agents: { custom: custom })
+      steps.replace([{ agent: "custom", task: "Do it" }])
+
+      orchestrator.handle("Earlier custom request")
+      orchestrator.plan(request)
+
+      expect(custom.slices.last.first(2)).to eq([{ role: "user", content: "Earlier custom request" },
+                                                 { role: "assistant", content: "custom result" }])
+    end
+
+    it "gives each step its agent's usual slice, with the request and the earlier results" do
+      orchestrator.handle("There's a bug in my code")
+      orchestrator.plan(request)
+
+      (research_prompt, research_slice), (coder_prompt, coder_slice) = step_calls.last(2)
+      expect(research_prompt).to eq(Chorus::Agents::ResearchAgent::SYSTEM_PROMPT)
+      expect(research_slice.last[:content])
+        .to eq("<request>\n#{request}\n</request>\n\n<task>\nExplain Luhn\n</task>")
+      expect(coder_prompt).to eq(Chorus::Agents::CoderAgent::SYSTEM_PROMPT)
+      expect(coder_slice.first[:content]).to eq("There's a bug in my code")
+      expect(coder_slice.last[:content])
+        .to include("<earlier_steps>", "result of Explain Luhn", "<task>\nImplement Luhn")
+    end
+
+    it "lets a step's agent build its own view, as the memory agent does" do
+      steps.replace([{ agent: "memory", task: "List what I asked" }])
+      orchestrator.plan(request)
+
+      _prompt, slice = step_calls.last
+      expect(slice.last[:content]).to start_with("<transcript>").and include("<task>\nList what I asked\n</task>")
+    end
+
+    it "uses a one-step plan's result as the answer, without another call" do
+      steps.replace([{ agent: "coder", task: "Implement Luhn" }])
+
+      expect(orchestrator.plan(request)[:response]).to eq("result of Implement Luhn")
+      expect(client).to have_received(:chat).twice
+    end
+
+    it "records the request and the answer as one exchange by the planner" do
+      orchestrator.plan(request)
+
+      expect(orchestrator.context.full_history.map { |message| [message.role, message.agent, message.content] })
+        .to eq([[:user, nil, request], [:assistant, :planner, "final answer"]])
+    end
+
+    it "uses the planner it was given" do
+      planner = Chorus::Agents::PlannerAgent.new(client: client, agents: { coder: "Writes code." }, max_steps: 1)
+      steps.replace([{ agent: "coder", task: "Implement Luhn" }])
+
+      expect(described_class.new(client: client, planner: planner).plan(request)[:steps].size).to eq(1)
+      expect(client).to have_received(:chat).with(hash_including(system_prompt: planner.system_prompt))
+    end
+
+    it "builds the default planner once" do
+      planner = orchestrator.planner
+
+      expect(orchestrator.planner).to be(planner)
+    end
+
+    it "runs no step and records nothing when the plan can't be run" do
+      steps.replace([])
+
+      expect { orchestrator.plan(request) }.to raise_error(Chorus::PlanningError)
+      expect(client).to have_received(:chat).once
+      expect(orchestrator.context.full_history).to be_empty
+    end
+
+    it "records nothing when a step fails" do
+      allow(client).to receive(:chat).with(hash_including(system_prompt: Chorus::Agents::CoderAgent::SYSTEM_PROMPT))
+                                     .and_raise(Chorus::RefusalError.new(partial_text: ""))
+
+      expect { orchestrator.plan(request) }.to raise_error(Chorus::RefusalError)
+      expect(orchestrator.context.full_history).to be_empty
+    end
+  end
+
   describe "with a saved conversation" do
     let(:tmpdir) { Dir.mktmpdir("chorus-orchestrator") }
     let(:store) { Chorus::Stores::FileStore.new(File.join(tmpdir, "conversations")) }
