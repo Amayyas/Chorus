@@ -80,5 +80,20 @@ rescue Chorus::PlanningError, Chorus::ResponseError, Chorus::APIError => e
   puts "No answer for this plan: #{e.message}"
 end
 
+# With handoffs on, the agent answering can consult another one partway
+# through: here the research agent may ask the coder for the snippet.
+HANDOFF_REQUEST = "What is a Bloom filter? Show me a small Ruby version."
+
+separator
+puts "With handoffs on: #{HANDOFF_REQUEST}"
+begin
+  result = Chorus::Orchestrator.new(handoffs: true).handle(HANDOFF_REQUEST)
+  puts "Answered by #{result[:agent]}, after #{result[:handoffs].size} handoff(s):"
+  result[:handoffs].each { |handoff| puts "  asked #{handoff[:agent]}: #{handoff[:task]}" }
+  puts result[:response]
+rescue Chorus::ResponseError, Chorus::APIError => e
+  puts "No answer for this message: #{e.message}"
+end
+
 separator
 puts "Conversation finished. Full history (#{orchestrator.context.full_history.size} messages) available via orchestrator.context.full_history."

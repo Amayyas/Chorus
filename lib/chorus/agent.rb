@@ -40,11 +40,17 @@ module Chorus
     #
     # @param context_slice [Array<Hash>] messages formatted as `{role:, content:}`,
     #   as produced by `Chorus::Context#slice_for`.
+    # @param extra_tools [Array<Hash>] client tools offered for this call only,
+    #   on top of the agent's own `tools` (e.g. `ask_agent`, ADR 0012)
+    # @param tool_handler [#call, nil] runs those client tools; see
+    #   Chorus::Client#chat
     # @return [String] the agent's response text
-    def call(context_slice)
-      return @client.chat(system_prompt: system_prompt, messages: context_slice) unless tools
-
-      @client.chat(system_prompt: system_prompt, messages: context_slice, tools: tools)
+    def call(context_slice, extra_tools: [], tool_handler: nil)
+      options = {}
+      all_tools = [*tools, *extra_tools]
+      options[:tools] = all_tools unless all_tools.empty?
+      options[:tool_handler] = tool_handler if tool_handler
+      @client.chat(system_prompt: system_prompt, messages: context_slice, **options)
     end
   end
 end

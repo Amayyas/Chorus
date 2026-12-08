@@ -35,4 +35,18 @@ RSpec.describe Chorus::Agents::WebSearchAgent do
       expect(agent.call(context_slice)).to include("Ruby 3.5")
     end
   end
+
+  describe "#call with extra tools" do
+    it "sends them after its own, with the tool handler" do
+      context_slice = [{ role: "user", content: "Ruby news?" }]
+      ask_agent = { name: "ask_agent" }
+      handler = ->(_name, _input) { "answer" }
+      allow(client).to receive(:chat).and_return("Ruby 3.5 is out.")
+
+      agent.call(context_slice, extra_tools: [ask_agent], tool_handler: handler)
+
+      expect(client).to have_received(:chat).with(system_prompt: agent.system_prompt, messages: context_slice,
+                                                  tools: [*agent.tools, ask_agent], tool_handler: handler)
+    end
+  end
 end

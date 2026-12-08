@@ -304,6 +304,100 @@ RSpec.describe Chorus::Client do
         expect(error.partial_text).to eq("Let me search. ")
       }
     end
+
+    context "with a client tool and a tool_handler" do
+      let(:ask_agent) do
+        [{ name: "ask_agent", description: "Ask another agent.", strict: true,
+           input_schema: { type: "object", properties: { agent: { type: "string" } },
+                           required: ["agent"], additionalProperties: false } }]
+      end
+      let(:calls) { [] }
+      let(:handler) do
+        lambda do |name, input|
+          calls << [name, input.to_h.transform_keys(&:to_s)]
+          "answer for #{input.to_h.transform_keys(&:to_s)['agent']}"
+        end
+      end
+
+      def chat_with_handler(tool_handler = handler)
+        client.chat(system_prompt: "Help.", messages: [{ role: "user", content: "Explain Luhn" }],
+                    tools: ask_agent, tool_handler: tool_handler)
+      end
+
+      def tool_calls(text, agents: ["coder"])
+        blocks = agents.each_with_index.map do |agent, index|
+          { type: "tool_use", id: "toolu_#{index + 1}", name: "ask_agent", input: { agent: agent } }
+        end
+        json_response(200, message_body(content: [{ type: "text", text: text }, *blocks], stop_reason: "tool_use"))
+      end
+
+      it "runs each tool call through the handler and joins the text of every round" do
+        stub_api(tool_calls("Let me ask. "), finished("Here it is."))
+
+        expect(chat_with_handler).to eq("Let me ask. Here it is.")
+        expect(calls).to eq([["ask_agent", { "agent" => "coder" }]])
+      end
+
+      it "sends the content back unchanged, then one tool_result per call" do
+        stub_api(tool_calls("Asking both. ", agents: %w[coder web]), finished("Done."))
+
+        chat_with_handler
+
+        expect(sent_bodies.last["messages"]).to eq(
+          [
+            { "role" => "user", "content" => "Explain Luhn" },
+            { "role" => "assistant", "content" => [
+              { "type" => "text", "text" => "Asking both. " },
+              { "type" => "tool_use", "id" => "toolu_1", "name" => "ask_agent", "input" => { "agent" => "coder" } },
+              { "type" => "tool_use", "id" => "toolu_2", "name" => "ask_agent", "input" => { "agent" => "web" } }
+            ] },
+            { "role" => "user", "content" => [
+              { "type" => "tool_result", "tool_use_id" => "toolu_1", "content" => "answer for coder" },
+              { "type" => "tool_result", "tool_use_id" => "toolu_2", "content" => "answer for web" }
+            ] }
+          ]
+        )
+      end
+
+      it "sends a ToolError back as an error result, and carries on" do
+        stub_api(tool_calls("Let me ask. "), finished("I'll answer alone."))
+
+        failing = ->(_name, _input) { raise Chorus::ToolError, "No more handoffs" }
+
+        expect(chat_with_handler(failing)).to eq("Let me ask. I'll answer alone.")
+        expect(sent_bodies.last["messages"].last).to eq(
+          "role" => "user",
+          "content" => [{ "type" => "tool_result", "tool_use_id" => "toolu_1", "content" => "No more handoffs",
+                          "is_error" => true }]
+        )
+      end
+
+      it "gives up with TruncatedResponseError after #{described_class::MAX_TOOL_ROUNDS} rounds" do
+        stub_api(tool_calls("Again. "))
+
+        expect { chat_with_handler }.to raise_error(Chorus::TruncatedResponseError, /tool_use/) { |error|
+          expect(error.stop_reason).to eq("tool_use")
+          expect(error.partial_text).to eq("Again. " * (described_class::MAX_TOOL_ROUNDS + 1))
+        }
+        expect(a_request(:post, api_url)).to have_been_made.times(described_class::MAX_TOOL_ROUNDS + 1)
+      end
+
+      it "ends the answer at a tool call when no handler is given" do
+        stub_api(tool_calls("Let me ask. "))
+
+        result = client.chat(system_prompt: "Help.", messages: [{ role: "user", content: "Explain Luhn" }],
+                             tools: ask_agent)
+
+        expect(result).to eq("Let me ask. ")
+        expect(a_request(:post, api_url)).to have_been_made.once
+      end
+
+      it "resumes a pause and runs tools in the same turn" do
+        stub_api(paused("Searching. "), tool_calls("Asking. "), finished("Done."))
+
+        expect(chat_with_handler).to eq("Searching. Asking. Done.")
+      end
+    end
   end
 
   describe "#chat when the API call fails" do

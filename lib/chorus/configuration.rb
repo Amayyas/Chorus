@@ -47,6 +47,10 @@ module Chorus
     #   (Chorus::Router, no API call) or :llm (Chorus::LLMRouter, see ADR 0006)
     attr_accessor :router
 
+    # @return [Boolean] whether agents answering through Orchestrator#handle
+    #   may consult another agent partway through their answer (ADR 0012)
+    attr_accessor :handoffs
+
     def initialize
       @api_key = nil
       @model = Client::DEFAULT_MODEL
@@ -58,6 +62,7 @@ module Chorus
       @max_summary_subjects = Context::DEFAULT_MAX_SUMMARY_SUBJECTS
       @router = :keyword
       @store = nil
+      @handoffs = false
     end
   end
 

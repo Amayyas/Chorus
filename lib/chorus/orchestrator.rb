@@ -3,6 +3,7 @@
 require_relative "context"
 require_relative "router"
 require_relative "llm_router"
+require_relative "handoff"
 require_relative "agents/coder_agent"
 require_relative "agents/research_agent"
 require_relative "agents/web_search_agent"
@@ -31,13 +32,15 @@ module Chorus
     #   through `Chorus.configuration.store` (ADR 0008)
     # @param planner [Chorus::Agents::PlannerAgent, nil] used by #plan; by
     #   default one over this orchestrator's agents, built on first use
+    # @param handoffs [Boolean] whether the agent answering a message in
+    #   #handle may consult another agent partway through (ADR 0012)
     # @raise [ArgumentError] if `Chorus.configuration.router` is unknown, if
     #   both `context` and `conversation_id` are given, or if
     #   `conversation_id` is given with no store configured
     # Every parameter is an optional keyword with a default, so the count
     # costs callers nothing.
     def initialize(client: Chorus::Client.new, router: nil, context: nil, agents: nil, conversation_id: nil, # rubocop:disable Metrics/ParameterLists
-                   planner: nil)
+                   planner: nil, handoffs: Chorus.configuration.handoffs)
       raise ArgumentError, "pass either context: or conversation_id:, not both" if context && conversation_id
 
       @client = client
@@ -46,6 +49,7 @@ module Chorus
       @router = router || default_router
       @router_takes_previous_agent = takes_previous_agent?(@router)
       @planner = planner
+      @handoffs = handoffs
     end
 
     # The turn (user message + response) is recorded in the context only once
@@ -58,18 +62,28 @@ module Chorus
     # one's slice is built from the turns already recorded when it arrived,
     # and its turn is recorded, as one unit, once its reply comes back.
     #
+    # With handoffs on (ADR 0012), the agent is also given an `ask_agent`
+    # tool: it may consult up to Handoff::MAX_HANDOFFS other agents, which
+    # can't consult anyone in turn, and writes the reply from their answers.
+    # Only the message and that reply are recorded. A failed consultation
+    # fails the whole turn, like any other call.
+    #
     # @param user_message [String] the incoming message to handle
-    # @return [Hash] `{agent: Symbol, response: String}`
-    # @raise [Chorus::APIError, Chorus::ResponseError] if the agent's call fails
+    # @return [Hash] `{agent: Symbol, response: String}`; with handoffs on,
+    #   also `handoffs: [{agent:, task:, response:}, ...]`
+    # @raise [Chorus::APIError, Chorus::ResponseError] if an agent's call fails
     def handle(user_message)
       agent_name = route(user_message)
       agent = @agents.fetch(agent_name) { raise ArgumentError, "Unknown agent: #{agent_name}" }
+      handoff = handoff_for(agent, agent_name, user_message)
 
-      response = agent.call(slice_for(agent, agent_name, user_message))
+      response = answer(agent, agent_name, user_message, handoff)
 
       @context.record_turn(user_message: user_message, response: response, agent: agent_name)
 
-      { agent: agent_name, response: response }
+      result = { agent: agent_name, response: response }
+      result[:handoffs] = handoff ? handoff.handoffs : [] if @handoffs
+      result
     end
 
     # Splits `user_message` into steps for several agents and answers it
@@ -108,6 +122,23 @@ module Chorus
 
     private
 
+    def answer(agent, agent_name, user_message, handoff)
+      slice = slice_for(agent, agent_name, user_message)
+      return agent.call(slice) unless handoff
+
+      agent.call(slice, extra_tools: [handoff.tool], tool_handler: handoff)
+    end
+
+    # nil unless handoffs are on, the agent's `call` can take a tool, and
+    # there is another agent to consult
+    def handoff_for(agent, agent_name, user_message)
+      return unless @handoffs && accepts_keyword?(agent.method(:call), :tool_handler)
+
+      handoff = Chorus::Handoff.new(from: agent_name, agents: @agents, request: user_message,
+                                    slice_for: method(:slice_for))
+      handoff if handoff.available?
+    end
+
     def run_step(planner, user_message, done, step)
       agent = @agents.fetch(step[:agent])
       task = planner.step_task(user_message, done, step[:task])
@@ -135,8 +166,12 @@ module Chorus
     private_constant :KEYWORD_PARAMETER_TYPES
 
     def takes_previous_agent?(router)
-      router.method(:route).parameters.any? do |type, name|
-        type == :keyrest || (name == :previous_agent && KEYWORD_PARAMETER_TYPES.include?(type))
+      accepts_keyword?(router.method(:route), :previous_agent)
+    end
+
+    def accepts_keyword?(method, keyword)
+      method.parameters.any? do |type, name|
+        type == :keyrest || (name == keyword && KEYWORD_PARAMETER_TYPES.include?(type))
       end
     end
 

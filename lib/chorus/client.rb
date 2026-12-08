@@ -2,6 +2,7 @@
 
 require "anthropic"
 require_relative "errors"
+require_relative "client/completion"
 
 module Chorus
   # Thin wrapper around Anthropic's official Ruby SDK (see ADR 0004). This is
@@ -44,6 +45,11 @@ module Chorus
     # How many times `chat` re-sends a turn that a server-side tool paused
     # (stop_reason "pause_turn") before giving up. See ADR 0007.
     MAX_RESUMES = 5
+
+    # How many rounds of client tool results `chat` sends back in one call
+    # before giving up, as a safety net against a model that keeps calling
+    # tools (ADR 0012).
+    MAX_TOOL_ROUNDS = 10
 
     # Stop reasons that mean the answer was cut off rather than finished.
     # "pause_turn" only counts once MAX_RESUMES resumes have been used up.
@@ -105,46 +111,28 @@ module Chorus
     # @param tools [Array<Hash>, nil] tool definitions, sent as is, e.g. the
     #   server-side `{type: "web_search_20260318", name: "web_search"}`. A
     #   turn the server pauses mid-tool is resumed automatically.
-    # @return [String] the text of Claude's response.
+    # @param tool_handler [#call, nil] runs the client tools among `tools`.
+    #   Called with each tool call's name and input (a Hash), it returns the
+    #   result as a String, or raises Chorus::ToolError to send back an error
+    #   result instead. The turn then continues, at most MAX_TOOL_ROUNDS
+    #   times. Without a handler, a client tool call ends the answer.
+    # @return [String] the text of Claude's response, across every round.
     # @raise [Chorus::APIError] if the call fails (after the SDK's retries)
     # @raise [Chorus::RefusalError] if the model declined the request
-    # @raise [Chorus::TruncatedResponseError] if the answer was cut off
-    def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS, output_schema: nil, tools: nil)
+    # @raise [Chorus::TruncatedResponseError] if the answer was cut off, or
+    #   still calling tools after MAX_TOOL_ROUNDS rounds
+    #
+    # All optional keywords past the first two; see #initialize.
+    def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS, output_schema: nil, tools: nil, # rubocop:disable Metrics/ParameterLists
+             tool_handler: nil)
       params = request_params(system_prompt, messages, max_tokens, output_schema)
       params[:tools] = tools if tools
-      message, text = complete(params)
+      message, text = Completion.new(params, tool_handler: tool_handler, create_message: method(:create_message)).run
       check_stop_reason(message, text)
       text
     end
 
     private
-
-    # Sends the request, then keeps resuming while a server-side tool has
-    # paused the turn (stop_reason "pause_turn"), at most MAX_RESUMES times.
-    # Each resume sends the paused response back unchanged as an assistant
-    # turn, plus the last container id received, as the API requires.
-    #
-    # @return [Array(BetaMessage, String)] the last response, and the text of
-    #   every response in the chain, joined in order
-    def complete(params)
-      message = create_message(params)
-      text = extract_text(message)
-      MAX_RESUMES.times do
-        break unless message.stop_reason == :pause_turn
-
-        params = resume_params(params, message)
-        message = create_message(params)
-        text += extract_text(message)
-      end
-      [message, text]
-    end
-
-    # A response may come without a container; the last id received stays.
-    def resume_params(params, paused)
-      resumed = params.merge(messages: [*params[:messages], { role: "assistant", content: paused.content }])
-      resumed[:container] = paused.container.id if paused.container
-      resumed
-    end
 
     def create_message(params)
       @anthropic.beta.messages.create(**params)
@@ -195,9 +183,6 @@ module Chorus
     # plain concatenation is the documented way to rebuild the answer —
     # taking only the first block would silently truncate it (#8). Non-text
     # blocks (thinking, fallback markers, tool use/results) are skipped.
-    def extract_text(message)
-      message.content.select { |block| block.type == :text }.sum("", &:text)
-    end
 
     # Maps an SDK exception onto Chorus's error classes, so callers only ever
     # rescue Chorus::APIError (the SDK exception stays reachable as `#cause`).
