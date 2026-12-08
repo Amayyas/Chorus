@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "stores/message_format"
+require_relative "transcript"
+require_relative "running_summary"
+require_relative "summarizer"
 
 module Chorus
   # Represents the full shared state of a conversation, and knows how to carve
@@ -9,8 +12,9 @@ module Chorus
   # This class is the heart of Chorus's concept: instead of replaying the
   # entire conversation to every agent, `slice_for` builds a small, targeted
   # view of the context. See the comments inside `slice_for` for the exact
-  # rules, and docs/adr/0001 and 0003 for why they are what they are. No LLM
-  # call is involved.
+  # rules, and docs/adr/0001 and 0003 for why they are what they are. By
+  # default no LLM call is involved; with summaries on (ADR 0013), a small
+  # model keeps a running summary of the conversation for the slices.
   #
   # Safe to share across threads (ADR 0005): every read and write of the log
   # holds one lock, and `record_turn` saves a question and its reply as an
@@ -60,13 +64,21 @@ module Chorus
     #   a Chorus::Stores::FileStore. Only used with a `conversation_id`.
     # @param conversation_id [String, nil] the conversation to load and save
     #   to; nil keeps the history in memory only
-    # @raise [ArgumentError] if either limit is not an Integer in range, or
-    #   if `conversation_id` is given without a store
+    # @param summaries [Symbol, #summarize] how a slice tells an agent about
+    #   the rest of the conversation: :subjects (subject lines, no API call),
+    #   :llm (a running summary written by a default Chorus::Summarizer,
+    #   ADR 0013), or your own summarizer, e.g.
+    #   `Chorus::Summarizer.new(on_fallback: ...)`
+    # @raise [ArgumentError] if either limit is not an Integer in range, if
+    #   `conversation_id` is given without a store, or if `summaries` is
+    #   none of the above
     def initialize(max_own_turns: Chorus.configuration.max_own_turns,
                    max_summary_subjects: Chorus.configuration.max_summary_subjects,
-                   store: Chorus.configuration.store, conversation_id: nil)
+                   store: Chorus.configuration.store, conversation_id: nil,
+                   summaries: Chorus.configuration.summaries)
       @max_own_turns = validate_limit(:max_own_turns, max_own_turns, minimum: 0)
       @max_summary_subjects = validate_limit(:max_summary_subjects, max_summary_subjects, minimum: 1)
+      @running_summary = running_summary_for(summaries)
       @lock = Mutex.new
       @conversation_id = conversation_id
       @store = store_for(store, conversation_id)
@@ -133,6 +145,11 @@ module Chorus
     # Each summary line lists at most `max_summary_subjects` subjects, so the
     # whole slice stays bounded however long the conversation runs (#4).
     #
+    # With summaries on (ADR 0013), parts 1 and 2 are replaced by one
+    # "[Conversation so far]" message holding the running summary, brought
+    # up to date first (at most one small API call, made outside the lock).
+    # If that call fails, the slice falls back to parts 1 and 2.
+    #
     # The Anthropic API only requires the conversation to start with a `user`
     # turn; consecutive same-role turns are merged server-side, so we don't
     # need to strictly alternate roles here.
@@ -146,7 +163,8 @@ module Chorus
     # @param task [String] the current user message
     # @return [Array<Hash>] messages shaped as `{role:, content:}`, ready for `Chorus::Client#chat`
     def slice_for(agent_name, task)
-      @lock.synchronize { build_slice(agent_name, task) }
+      summary = conversation_summary
+      @lock.synchronize { build_slice(agent_name, task, summary) }
     end
 
     # The memory agent's view (ADR 0009): instead of a slice, a readable
@@ -159,8 +177,8 @@ module Chorus
     # @param max_turns [Integer] exchanges shown in full
     # @return [Array<Hash>] one `{role: "user", content:}` message
     def transcript_for(task, max_turns:)
-      exchanges = @lock.synchronize { @messages.slice_before { |message| message.role == :user }.to_a }
-      transcript = transcript_lines(exchanges, max_turns).join("\n\n")
+      exchanges = @lock.synchronize { Transcript.exchanges(@messages) }
+      transcript = Transcript.lines(exchanges, max_turns).join("\n\n")
 
       [{ role: "user", content: "<transcript>\n#{transcript}\n</transcript>\n\n<question>\n#{task}\n</question>" }]
     end
@@ -186,22 +204,24 @@ module Chorus
 
     private
 
-    # The last `max_turns` exchanges, one line per message, after a count of
-    # the older ones.
-    def transcript_lines(exchanges, max_turns)
-      return ["(nothing has been said yet)"] if exchanges.empty?
+    # The running summary, up to date with every exchange recorded so far,
+    # or nil when summaries are off, nothing has been said, or the summary
+    # call failed. Called outside the lock: it may make an API call.
+    def conversation_summary
+      return unless @running_summary
 
-      recent = exchanges.last(max_turns)
-      omitted = exchanges.size - recent.size
-      lines = recent.flatten.map { |message| "#{speaker(message)}: #{message.content}" }
-      lines.unshift("(#{omitted} earlier exchange#{'s' unless omitted == 1} omitted)") if omitted.positive?
-      lines
+      @running_summary.text_for(@lock.synchronize { Transcript.exchanges(@messages) })
     end
 
-    def speaker(message)
-      return "User" if message.role == :user
+    def running_summary_for(summaries)
+      case summaries
+      when :subjects then nil
+      when :llm then RunningSummary.new(Summarizer.new)
+      else
+        return RunningSummary.new(summaries) if summaries.respond_to?(:summarize)
 
-      message.agent ? message.agent.to_s : "Assistant"
+        raise ArgumentError, "summaries must be :subjects, :llm or a summarizer, got #{summaries.inspect}"
+      end
     end
 
     # Saves `messages` (one `append`, so all or none) and only then adds them
@@ -223,27 +243,32 @@ module Chorus
 
     # The body of `slice_for`, run while holding the lock: every helper below
     # reads @messages, and they must all see the same log.
-    def build_slice(agent_name, task)
+    def build_slice(agent_name, task, summary)
       slice = []
 
-      others = other_agents_summary(agent_name)
-      slice << { role: "user", content: "[Other agents' context] #{others}" } if others
+      if summary
+        slice << { role: "user", content: "[Conversation so far] #{summary}" }
+      else
+        others = other_agents_summary(agent_name)
+        slice << { role: "user", content: "[Other agents' context] #{others}" } if others
+      end
 
-      slice.concat(own_history_for(agent_name))
+      slice.concat(own_history_for(agent_name, earlier_work: summary.nil?))
 
       slice << { role: "user", content: task }
       slice
     end
 
     # This agent's own past: a summary line for its turns older than
-    # `max_own_turns` (if any), then its most recent turns verbatim, so it can
-    # pick up where it left off instead of starting cold each time.
-    def own_history_for(agent_name)
+    # `max_own_turns` (if any, and unless the running summary covers them),
+    # then its most recent turns verbatim, so it can pick up where it left
+    # off instead of starting cold each time.
+    def own_history_for(agent_name, earlier_work:)
       turns = own_turns_for(agent_name)
       recent = turns.last(@max_own_turns)
       older = turns.first(turns.size - recent.size)
 
-      history = [earlier_work_message(older)].compact
+      history = earlier_work ? [earlier_work_message(older)].compact : []
       recent.each { |turn| history.concat(turn_messages(turn)) }
       history
     end

@@ -87,6 +87,8 @@ The slice stays bounded however long the conversation runs: an agent sees
 its own last 5 exchanges in full, and anything older, along with what other
 agents worked on, appears only as a short list of topics (at most 10 per
 list). Both limits can be changed (see [Configuration](#configuration)).
+Those topic lists can be replaced by a running summary written by a small
+model (see [Summarizing with a model](#summarizing-with-a-model)).
 
 ### Configuration
 
@@ -139,6 +141,9 @@ useful in tests. The settings:
   model instead (see below).
 - `store` (default `nil`): where conversations are saved (see
   [Saving conversations](#saving-conversations)).
+- `summaries` (default `:subjects`): `:llm` replaces the topic lists in
+  each slice with a running summary written by a small model (see
+  [Summarizing with a model](#summarizing-with-a-model)).
 - `handoffs` (default `false`): `true` lets the agent answering a message
   consult another agent partway through (see
   [Letting agents consult each other](#letting-agents-consult-each-other)).
@@ -187,6 +192,49 @@ the model stays bounded, but loading reads the whole file, so long-running
 apps may want to `delete` old conversations.
 [ADR 0008](docs/adr/0008-persist-conversations-through-a-store.md) explains
 the design.
+
+### Summarizing with a model
+
+By default, a slice tells an agent about the rest of the conversation in
+two short lists of topics, which cost nothing: what the other agents were
+asked, and the agent's own older requests. They keep the first words of
+each question and nothing of the answers. If the research agent found that
+a gem is deprecated, the coder sees only "research: Is this gem still
+maintained?".
+
+With summaries on, a small model keeps a running summary of the
+conversation, covering what was asked and what each agent concluded, and
+every slice starts with it instead of the two lists:
+
+```ruby
+Chorus.configure do |config|
+  config.summaries = :llm
+end
+```
+
+- **Model:** Claude Haiku 5.5, at low effort, for a summary of about 200
+  words.
+- **When it's updated:** only when a slice is built and new exchanges were
+  recorded since the last update. One call folds them into the summary
+  then, so that's at most one extra call per message, and none between the
+  steps of a plan. Its input is the summary so far plus the new exchanges.
+- **What stays the same:** an agent's own recent exchanges still follow,
+  in full. The memory and reviewer agents keep their own views.
+- **Where it lives:** in memory, in the `Context`. A conversation loaded
+  from a [store](#saving-conversations) rebuilds it on first use from its
+  last 30 exchanges, which in a web app means one call per request that
+  creates its `Context`.
+- **If a summary call fails,** the slice falls back to the topic lists, and
+  the message is answered anyway. To hear about those failures, pass your
+  own summarizer:
+
+  ```ruby
+  summarizer = Chorus::Summarizer.new(on_fallback: ->(error) { warn "summary: #{error.message}" })
+  context = Chorus::Context.new(summaries: summarizer)
+  ```
+
+[ADR 0013](docs/adr/0013-keep-a-running-summary-written-by-a-model.md)
+explains the design.
 
 ### Writing for a reader
 
@@ -604,6 +652,9 @@ lib/chorus/
 │   └── planner_agent.rb    # Orchestrator#plan — splits a request into steps for the other agents
 ├── configuration.rb        # Chorus.configure: app-wide defaults
 ├── context.rb              # full history + slice_for (the core of the concept)
+├── transcript.rb           # formats exchanges as "User: ..." / "coder: ..." lines
+├── summarizer.rb           # opt-in: writes the running summary with a small model
+├── running_summary.rb      # opt-in: keeps that summary up to date, one update at a time
 ├── stores/
 │   ├── file_store.rb       # saves conversations as JSON Lines files
 │   └── message_format.rb   # how messages are written to and read from a store
@@ -677,7 +728,9 @@ intentionally does not include:
   and with handoffs on an agent can consult another partway through (see
   [Letting agents consult each other](#letting-agents-consult-each-other)).
 - **LLM-generated summaries** — the other-agents summary in `slice_for` is a
-  simple concatenation of truncated subjects, not an API call.
+  simple concatenation of truncated subjects, not an API call. That is
+  still the default; a running summary written by a model is now an opt-in
+  (see [Summarizing with a model](#summarizing-with-a-model)).
 
 See [open issues](https://github.com/Amayyas/Chorus/issues) for the full,
 up-to-date backlog — the list above is the original MVP scope, not a

@@ -47,6 +47,11 @@ module Chorus
     #   (Chorus::Router, no API call) or :llm (Chorus::LLMRouter, see ADR 0006)
     attr_accessor :router
 
+    # @return [Symbol, #summarize] how slices tell an agent about the rest
+    #   of the conversation: :subjects (subject lines, no API call), :llm (a
+    #   running summary written by a small model, ADR 0013) or a summarizer
+    attr_accessor :summaries
+
     # @return [Boolean] whether agents answering through Orchestrator#handle
     #   may consult another agent partway through their answer (ADR 0012)
     attr_accessor :handoffs
@@ -63,6 +68,7 @@ module Chorus
       @router = :keyword
       @store = nil
       @handoffs = false
+      @summaries = :subjects
     end
   end
 
