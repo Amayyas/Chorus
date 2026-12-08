@@ -374,6 +374,74 @@ how the same pieces fit into a Rails app.
 
 ## Architecture
 
+### How a message is handled
+
+`Orchestrator#handle` asks the router which agent should answer, asks the
+context for that agent's slice of the history, sends only that slice to the
+agent, then records the exchange:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor App as Your app
+    participant O as Orchestrator
+    participant R as Router
+    participant C as Context
+    participant A as Agent
+    participant API as Anthropic API
+    participant S as Store (optional)
+
+    App->>O: handle(message)
+    O->>R: route(message)
+    Note over R: keywords by default,<br/>or LLMRouter asks a small model
+    R-->>O: agent name, e.g. coder
+    O->>C: slice_for(coder, message)
+    C-->>O: the coder's slice, not the full history
+    O->>A: call(slice)
+    A->>API: one request, through Chorus::Client
+    API-->>A: answer
+    A-->>O: response
+    O->>C: record_turn(message, response, coder)
+    C->>S: append the exchange
+    O-->>App: agent name and response
+```
+
+### What a slice contains
+
+The context keeps the full history, but each agent gets a slice of four
+parts, in this order:
+
+```mermaid
+flowchart LR
+    subgraph history["Context: the full history"]
+        direction TB
+        others["Other agents' exchanges"]
+        own["This agent's own exchanges"]
+    end
+    new["The new message"]
+
+    subgraph slice["Slice sent to the agent"]
+        direction TB
+        s1["1. [Other agents' context]<br/>one line: which agent was asked what,<br/>the last max_summary_subjects (10) subjects"]
+        s2["2. [Your earlier work]<br/>one line naming the subjects<br/>of its older exchanges"]
+        s3["3. Its last max_own_turns (5)<br/>exchanges, in full"]
+        s4["4. The new message"]
+    end
+
+    others -- "subjects only" --> s1
+    own -- "older: subjects only" --> s2
+    own -- "recent: in full" --> s3
+    new --> s4
+```
+
+The other agents' answers are never sent, only what they were asked, so
+a slice has a size limit, however long the conversation gets. The
+memory agent is the one exception: to answer questions about the
+conversation itself, it reads a transcript of the last 30 exchanges
+instead (ADR 0009).
+
+### Files
+
 ```
 lib/chorus/
 ├── client.rb              # sole point of contact with the Anthropic API (official `anthropic` gem)
