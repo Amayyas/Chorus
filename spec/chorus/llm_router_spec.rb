@@ -28,7 +28,7 @@ RSpec.describe Chorus::LLMRouter do
 
       expect(sent_request[:output_schema]).to eq(
         type: "object",
-        properties: { agent: { type: "string", enum: %w[coder research web memory reviewer] } },
+        properties: { agent: { type: "string", enum: %w[coder research web memory reviewer writer] } },
         required: ["agent"],
         additionalProperties: false
       )
@@ -89,7 +89,7 @@ RSpec.describe Chorus::LLMRouter do
 
     {
       "isn't JSON" => "coder",
-      "names an unknown agent" => '{"agent": "writer"}',
+      "names an unknown agent" => '{"agent": "astrologer"}',
       "isn't an object" => '["coder"]',
       "has no agent field" => '{"name": "coder"}'
     }.each do |what, text|
@@ -130,7 +130,8 @@ RSpec.describe Chorus::LLMRouter do
                                   research: Chorus::Agents::ResearchAgent::DESCRIPTION,
                                   web: Chorus::Agents::WebSearchAgent::DESCRIPTION,
                                   memory: Chorus::Agents::MemoryAgent::DESCRIPTION,
-                                  reviewer: Chorus::Agents::ReviewerAgent::DESCRIPTION)
+                                  reviewer: Chorus::Agents::ReviewerAgent::DESCRIPTION,
+                                  writer: Chorus::Agents::WriterAgent::DESCRIPTION)
     end
 
     it "accepts custom agents, with names as strings or symbols" do
@@ -172,7 +173,9 @@ RSpec.describe Chorus::LLMRouter do
           "type" => "json_schema",
           "schema" => {
             "type" => "object",
-            "properties" => { "agent" => { "type" => "string", "enum" => %w[coder research web memory reviewer] } },
+            "properties" => {
+              "agent" => { "type" => "string", "enum" => %w[coder research web memory reviewer writer] }
+            },
             "required" => ["agent"], "additionalProperties" => false
           }
         }

@@ -8,6 +8,7 @@ require_relative "agents/research_agent"
 require_relative "agents/web_search_agent"
 require_relative "agents/memory_agent"
 require_relative "agents/reviewer_agent"
+require_relative "agents/writer_agent"
 require_relative "agents/planner_agent"
 
 module Chorus
@@ -153,7 +154,8 @@ module Chorus
         research: Chorus::Agents::ResearchAgent.new(client: @client),
         web: Chorus::Agents::WebSearchAgent.new(client: @client),
         memory: Chorus::Agents::MemoryAgent.new(client: @client),
-        reviewer: Chorus::Agents::ReviewerAgent.new(client: @client)
+        reviewer: Chorus::Agents::ReviewerAgent.new(client: @client),
+        writer: Chorus::Agents::WriterAgent.new(client: @client)
       }
     end
   end

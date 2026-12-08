@@ -30,6 +30,15 @@ RSpec.describe Chorus::Router do
     # A review word wins over every other word, coding words included.
     "Review my code for bugs" => :reviewer,
     "Can you review what you said earlier?" => :reviewer,
+    "Draft a short email to my landlord about the broken heater" => :writer,
+    "Can you rephrase this paragraph so it sounds friendlier?" => :writer,
+    "Write a poem about autumn" => :writer,
+    # A writing word wins over a time word; coding and memory words win over it.
+    "Draft today's newsletter for our customers" => :writer,
+    "Write a function that emails the report" => :coder,
+    "Rewrite the email I mentioned earlier" => :memory,
+    # "write" alone isn't a writing word: this is a research question.
+    "Write an explanation of how vaccines work" => :research,
     # Whole words only: these don't ask for a critique.
     "What did the reviewers decide?" => :research,
     # Topic words alone don't mean "current": these stay with :research.

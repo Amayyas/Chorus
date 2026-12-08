@@ -66,8 +66,8 @@ result = orchestrator.handle("What's the latest news on the Mars mission?")
 
 Under the hood, on every call:
 
-1. The router picks the agent (`:coder`, `:research`, `:web`, `:memory` or
-   `:reviewer`): by keywords in the
+1. The router picks the agent (`:coder`, `:research`, `:writer`, `:web`,
+   `:memory` or `:reviewer`): by keywords in the
    message (`Chorus::Router`, the default), or by asking a small model if
    you opt in (`Chorus::LLMRouter`, see
    [Routing with a model](#routing-with-a-model)).
@@ -78,8 +78,8 @@ Under the hood, on every call:
    the reviewer reads the previous answer in full (see
    [Asking for a review](#asking-for-a-review)).
 3. The agent (`Chorus::Agents::CoderAgent`, `ResearchAgent`,
-   `WebSearchAgent`, `MemoryAgent` or `ReviewerAgent`) sends that slice to
-   the Anthropic API via `Chorus::Client`.
+   `WriterAgent`, `WebSearchAgent`, `MemoryAgent` or `ReviewerAgent`) sends
+   that slice to the Anthropic API via `Chorus::Client`.
 4. The response is recorded in `Chorus::Context`, tagged with the name of the
    agent that produced it.
 
@@ -184,6 +184,30 @@ the model stays bounded, but loading reads the whole file, so long-running
 apps may want to `delete` old conversations.
 [ADR 0008](docs/adr/0008-persist-conversations-through-a-store.md) explains
 the design.
+
+### Writing for a reader
+
+The `:writer` agent drafts and reworks prose: emails, essays, articles, blog
+posts, newsletters, poems and stories. Where the research agent is judged
+on facts, the writer is judged on tone and on fit for the reader. It gives
+the text ready to use, with placeholders like `[date]` for details it would
+otherwise have to invent:
+
+```ruby
+orchestrator.handle("Draft a short email to my team saying the release moves to next Tuesday")
+# => { agent: :writer, response: "Subject: Release moved to next Tuesday\n\nHi team, ..." }
+```
+
+- **Routing:** the keyword router sends it messages with `draft`,
+  `rewrite`, `rephrase`, `proofread`, `email`, `essay`, `article`, `blog`,
+  `newsletter`, `poem` or `story`. Review, coding and memory words win
+  over them ("write a function that sends an email" goes to `:coder`), and
+  they win over time words ("draft today's newsletter" goes to the writer,
+  not web search). "write" alone isn't one of them, so "write an
+  explanation of X" stays with `:research`.
+- **What it sees:** the usual slice, like the coder and research agents.
+  It doesn't see other agents' answers, so to rewrite one ("make that
+  friendlier"), paste it into the request.
 
 ### Asking about the conversation
 
@@ -324,7 +348,8 @@ explains the design.
 The default router matches keywords. It's free and instant, but it can't
 tell "how does this function work?" from "how does the economy function?",
 and it sends anything without a review word, a coding word, a memory word
-like "earlier" or a time word like "latest" to `:research`. You can opt in
+like "earlier", a writing word like "draft" or a time word like "latest"
+to `:research`. You can opt in
 to `Chorus::LLMRouter`, which asks **Claude Haiku 5.5** which agent should
 answer:
 
@@ -428,9 +453,9 @@ No test makes a network call — `Chorus::Client` is always mocked.
 
 ## Running the demo
 
-`examples/demo.rb` simulates an 8-message conversation across coding,
-research, web search, review and memory tasks, then sends one request to
-`plan`. It makes REAL API calls (unlike the test suite).
+`examples/demo.rb` simulates a 9-message conversation across coding,
+research, writing, web search, review and memory tasks, then sends one
+request to `plan`. It makes REAL API calls (unlike the test suite).
 Requires `ANTHROPIC_API_KEY`:
 
 ```bash
@@ -526,6 +551,7 @@ lib/chorus/
 ├── agents/
 │   ├── coder_agent.rb      # :coder — code, debugging, explaining code
 │   ├── research_agent.rb   # :research — research, synthesis, factual Q&A
+│   ├── writer_agent.rb     # :writer — emails, essays, articles, rewrites
 │   ├── web_search_agent.rb # :web — current information, via server-side web search
 │   ├── memory_agent.rb     # :memory — questions about the conversation itself
 │   ├── reviewer_agent.rb   # :reviewer — critiques the previous answer, on request
