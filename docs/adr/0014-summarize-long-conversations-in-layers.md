@@ -87,8 +87,8 @@ parts in stages, behind an interface that can change without touching
     restart its exchanges are summarized again, in one call.
   - `FileStore` implements both methods. It writes the summaries to
     `<directory>/<id>.summaries.jsonl`, next to the messages, one JSON
-    object per line under the same file lock, and `delete` removes both
-    files.
+    object per line, locked the same way as the messages file. `delete`
+    removes both files.
   - A store without these methods works as in 0.15.0. Summaries live only
     in memory, and a `Context` loaded from that store starts from the last
     30 exchanges. The view then begins with `(N earlier exchanges not
