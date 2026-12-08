@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/Amayyas/Chorus/compare/v0.17.0...v0.18.0) (2026-12-08)
+
+
+### Features
+
+* run independent plan steps in parallel ([d09de8b](https://github.com/Amayyas/Chorus/commit/d09de8bafde33d279954d613e3bfc2634be733f2)), closes [#104](https://github.com/Amayyas/Chorus/issues/104)
+
 ## [0.17.0](https://github.com/Amayyas/Chorus/compare/v0.16.0...v0.17.0) (2026-12-08)
 
 
