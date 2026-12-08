@@ -19,6 +19,7 @@ conversation that produced it is gone, and so a later change can say
 | [0008](0008-persist-conversations-through-a-store.md) | Persist conversations through a pluggable store, starting with JSON Lines files | Accepted |
 | [0009](0009-let-a-memory-agent-read-the-transcript.md) | Let a memory agent read a capped transcript of the whole conversation | Accepted |
 | [0010](0010-review-the-previous-answer-on-request.md) | Add a reviewer agent that critiques the previous answer on request | Accepted |
+| [0011](0011-split-a-request-into-a-plan-on-request.md) | Split a request into steps for several agents, when the caller asks for a plan | Accepted |
 
 ## When to write one
 
