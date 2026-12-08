@@ -402,7 +402,120 @@ RSpec.describe Chorus::Context do
     end
   end
 
+  describe "with summaries on" do
+    # Answers "summary of N exchange(s)", or nil once told to fail.
+    let(:summarizer) do
+      Class.new do
+        attr_accessor :failing
+        attr_reader :calls
+
+        def initialize = @calls = 0
+
+        def summarize(_summary, lines)
+          @calls += 1
+          "summary of #{lines.count { |line| line.start_with?('User:') }} new exchange(s)" unless failing
+        end
+      end.new
+    end
+
+    subject(:context) { described_class.new(summaries: summarizer, max_own_turns: 1) }
+
+    before do
+      context.record_turn(user_message: "Fix my parser", response: "Fixed", agent: :coder)
+      context.record_turn(user_message: "Is the gem maintained?", response: "No, it's deprecated", agent: :research)
+      context.record_turn(user_message: "Now add tests", response: "Added", agent: :coder)
+    end
+
+    it "replaces both subject lines with the running summary, and keeps recent turns verbatim" do
+      expect(context.slice_for(:coder, "Next task")).to eq(
+        [{ role: "user", content: "[Conversation so far] summary of 3 new exchange(s)" },
+         { role: "user", content: "Now add tests" },
+         { role: "assistant", content: "Added" },
+         { role: "user", content: "Next task" }]
+      )
+    end
+
+    it "makes no summary call until a new exchange is recorded" do
+      context.slice_for(:coder, "Next task")
+      context.slice_for(:research, "Another task")
+      expect(summarizer.calls).to eq(1)
+
+      context.record_turn(user_message: "Thanks", response: "You're welcome", agent: :research)
+      expect(context.slice_for(:coder, "Next task").first[:content])
+        .to eq("[Conversation so far] summary of 1 new exchange(s)")
+    end
+
+    it "falls back to the subject lines when the summary call fails" do
+      summarizer.failing = true
+
+      expect(context.slice_for(:coder, "Next task")).to eq(
+        [{ role: "user", content: "[Other agents' context] research: Is the gem maintained?" },
+         { role: "user", content: "[Your earlier work] Fix my parser" },
+         { role: "user", content: "Now add tests" },
+         { role: "assistant", content: "Added" },
+         { role: "user", content: "Next task" }]
+      )
+    end
+
+    it "leaves the memory agent's transcript alone" do
+      expect(context.transcript_for("What did I ask?", max_turns: 30).first[:content]).not_to include("summary")
+      expect(summarizer.calls).to eq(0)
+    end
+
+    it "makes the summary call without holding the lock" do
+      # Records a turn from another thread while summarizing: that would
+      # wait forever (cut short after 2 s) if the lock were held.
+      recording = Class.new do
+        attr_accessor :context
+        attr_reader :recorded_meanwhile
+
+        def summarize(_summary, _lines)
+          writer = Thread.new { context.record_turn(user_message: "Meanwhile", response: "Recorded", agent: :web) }
+          @recorded_meanwhile = !writer.join(2).nil?
+          "summary"
+        end
+      end.new
+      context = described_class.new(summaries: recording)
+      recording.context = context
+      context.record_turn(user_message: "Hi", response: "Hello", agent: :research)
+
+      context.slice_for(:coder, "Next task")
+
+      expect(recording.recorded_meanwhile).to be(true)
+    end
+
+    it "sends no summary message before anything has been said" do
+      expect(described_class.new(summaries: summarizer).slice_for(:coder, "First task"))
+        .to eq([{ role: "user", content: "First task" }])
+    end
+  end
+
   describe ".new" do
+    it "uses subject lines by default" do
+      expect(described_class.new.instance_variable_get(:@running_summary)).to be_nil
+    end
+
+    it "builds a default summarizer for summaries: :llm" do
+      Chorus.configure { |config| config.api_key = "test-key" }
+
+      expect(described_class.new(summaries: :llm).instance_variable_get(:@running_summary))
+        .to be_a(Chorus::RunningSummary)
+    end
+
+    it "takes the summaries setting from Chorus.configure" do
+      Chorus.configure do |config|
+        config.api_key = "test-key"
+        config.summaries = :llm
+      end
+
+      expect(described_class.new.instance_variable_get(:@running_summary)).to be_a(Chorus::RunningSummary)
+    end
+
+    it "rejects any other summaries value" do
+      expect { described_class.new(summaries: :fancy) }
+        .to raise_error(ArgumentError, "summaries must be :subjects, :llm or a summarizer, got :fancy")
+    end
+
     it "defaults to 5 own turns and 10 summary subjects" do
       expect(context).to have_attributes(max_own_turns: 5, max_summary_subjects: 10)
     end
