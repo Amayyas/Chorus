@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/Amayyas/Chorus/compare/v0.13.0...v0.14.0) (2026-12-08)
+
+
+### Features
+
+* let an agent consult another partway through its answer (opt-in) ([f2ffac3](https://github.com/Amayyas/Chorus/commit/f2ffac3d5492fc968bbe7b471cfd7e1ba278504c)), closes [#17](https://github.com/Amayyas/Chorus/issues/17)
+
 ## [0.13.0](https://github.com/Amayyas/Chorus/compare/v0.12.0...v0.13.0) (2026-12-08)
 
 
