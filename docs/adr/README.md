@@ -21,6 +21,7 @@ conversation that produced it is gone, and so a later change can say
 | [0010](0010-review-the-previous-answer-on-request.md) | Add a reviewer agent that critiques the previous answer on request | Accepted |
 | [0011](0011-split-a-request-into-a-plan-on-request.md) | Split a request into steps for several agents, when the caller asks for a plan | Accepted |
 | [0012](0012-let-an-agent-consult-another-through-a-tool.md) | Let an agent consult another agent partway through its answer, through a tool, as an opt-in | Accepted |
+| [0013](0013-keep-a-running-summary-written-by-a-model.md) | Keep a running summary of the conversation, written by a small model, as an opt-in | Accepted |
 
 ## When to write one
 
