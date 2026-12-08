@@ -567,7 +567,9 @@ No test makes a network call — `Chorus::Client` is always mocked.
 
 `examples/demo.rb` simulates a 9-message conversation across coding,
 research, writing, web search, review and memory tasks, then sends one
-request to `plan`, and one to an orchestrator with handoffs on. It makes REAL API calls (unlike the test suite).
+request to `plan`, and one to an orchestrator with handoffs on. Last, it
+replays the conversation with [summaries](#summarizing-with-a-model) on.
+It makes REAL API calls (unlike the test suite).
 Requires `ANTHROPIC_API_KEY`:
 
 ```bash
@@ -579,7 +581,10 @@ by the router, the size of what that agent is sent (its slice, or the
 transcript or previous answer for the memory and reviewer agents), and the
 response. For
 the plan, it prints each step's agent and task, then the planner's answer;
-for the handoff, the agents consulted, then the reply.
+for the handoff, the agents consulted, then the reply. With summaries on,
+it prints the summary the coder's next slice would open with, then two
+summaries of the conversation's halves merged into one, as a long
+conversation's are.
 
 ### In a web app
 

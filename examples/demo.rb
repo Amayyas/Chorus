@@ -108,5 +108,38 @@ rescue Chorus::ResponseError, Chorus::APIError => e
   puts "No answer for this message: #{e.message}"
 end
 
+# With summaries on (ADR 0014), each slice opens with summaries written by
+# Claude Haiku 5.5 instead of lists of topics. The conversation above is
+# replayed into a context with summaries on, to show what the coder would be
+# sent next: only Haiku is called here.
+separator
+puts "With summaries on"
+summary_failures = []
+summarizer = Chorus::Summarizer.new(on_fallback: ->(error) { summary_failures << error })
+history = orchestrator.context.full_history
+summarized = Chorus::Context.new(summaries: summarizer)
+history.each { |message| summarized.add_message(role: message.role, content: message.content, agent: message.agent) }
+puts "The coder's next slice opens with:"
+puts summarized.slice_for(:coder, "Now add tests for the palindrome function.").first[:content]
+
+# In a long conversation, every 5 sealed summaries are merged into one.
+# That starts after 50 exchanges, so here the two halves of the conversation
+# are summarized separately, then merged.
+exchanges = Chorus::Transcript.exchanges(history)
+if exchanges.size >= 2
+  first_half, second_half = exchanges.each_slice((exchanges.size / 2.0).ceil).to_a
+  halves = [[first_half, 1], [second_half, first_half.size + 1]].map do |half, from|
+    text = summarizer.summarize(nil, Chorus::Transcript.lines(half, half.size))
+    "Exchanges #{from}–#{from + half.size - 1}: #{text}" if text
+  end
+
+  if halves.all?
+    merged = summarizer.merge(halves)
+    puts "Summaries of each half, merged into one:"
+    puts merged if merged
+  end
+end
+summary_failures.each { |error| puts "A summary call failed: #{error.message}" }
+
 separator
 puts "Conversation finished. Full history (#{orchestrator.context.full_history.size} messages) available via orchestrator.context.full_history."
