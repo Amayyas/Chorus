@@ -60,6 +60,7 @@ RSpec.describe Chorus::Orchestrator do
     orchestrator = described_class.new(client: client, router: router, agents: { custom: custom })
 
     expect(orchestrator.handle("Hello")[:response]).to eq("Saw 1 message(s)")
+    expect(orchestrator.handle("Hello again")[:response]).to eq("Saw 3 message(s)")
   end
 
   it "routes a research task to the research agent and returns its response" do
@@ -170,6 +171,127 @@ RSpec.describe Chorus::Orchestrator do
       orchestrator.handle("There's a bug in my code")
 
       expect(orchestrator.context.full_history.map(&:content)).to eq(["There's a bug in my code", "fixed"])
+    end
+  end
+
+  describe "with handoffs on" do
+    subject(:orchestrator) { described_class.new(client: client, handoffs: true) }
+
+    let(:task) { "Write a Ruby method luhn?(number)" }
+
+    # The answering agent (given a tool_handler) consults the coder, then
+    # answers; the consulted coder (given none) returns a snippet.
+    before do
+      allow(client).to receive(:chat) do |tool_handler: nil, **|
+        next "def luhn?(number) = ..." unless tool_handler
+
+        "Luhn doubles every second digit. #{tool_handler.call('ask_agent', { agent: 'coder', task: task })}"
+      end
+    end
+
+    it "lets the agent consult another, and returns the reply with the handoffs" do
+      expect(orchestrator.handle("What is the Luhn checksum?")).to eq(
+        agent: :research,
+        response: "Luhn doubles every second digit. def luhn?(number) = ...",
+        handoffs: [{ agent: :coder, task: task, response: "def luhn?(number) = ..." }]
+      )
+    end
+
+    it "gives the answering agent the ask_agent tool, over the other agents" do
+      orchestrator.handle("What is the Luhn checksum?")
+
+      expect(client).to have_received(:chat).with(
+        hash_including(system_prompt: Chorus::Agents::ResearchAgent::SYSTEM_PROMPT,
+                       messages: [{ role: "user", content: "What is the Luhn checksum?" }],
+                       tools: [hash_including(name: "ask_agent",
+                                              input_schema: hash_including(properties: hash_including(
+                                                agent: { type: "string", enum: %w[coder web memory reviewer writer] }
+                                              )))],
+                       tool_handler: an_instance_of(Chorus::Handoff))
+      )
+    end
+
+    it "gives the consulted agent its usual view of the request and the task, and no tool" do
+      orchestrator.context.record_turn(user_message: "There's a bug in my code", response: "Fixed", agent: :coder)
+      orchestrator.handle("What is the Luhn checksum?")
+
+      expect(client).to have_received(:chat).with(
+        system_prompt: Chorus::Agents::CoderAgent::SYSTEM_PROMPT,
+        messages: [{ role: "user", content: "There's a bug in my code" },
+                   { role: "assistant", content: "Fixed" },
+                   { role: "user",
+                     content: "<request>\nWhat is the Luhn checksum?\n</request>\n\n<task>\n#{task}\n</task>" }]
+      )
+    end
+
+    it "keeps the web agent's own tool next to ask_agent" do
+      orchestrator.handle("What's the latest news on the Mars mission?")
+
+      expect(client).to have_received(:chat)
+        .with(hash_including(tools: [hash_including(name: "web_search"), hash_including(name: "ask_agent")]))
+    end
+
+    it "records only the message and the reply" do
+      orchestrator.handle("What is the Luhn checksum?")
+
+      expect(orchestrator.context.full_history.map { |message| [message.role, message.agent, message.content] })
+        .to eq([[:user, nil, "What is the Luhn checksum?"],
+                [:assistant, :research, "Luhn doubles every second digit. def luhn?(number) = ..."]])
+    end
+
+    it "returns no handoffs when the agent didn't consult anyone" do
+      allow(client).to receive(:chat).and_return("Paris")
+
+      expect(orchestrator.handle("What is the capital of France?"))
+        .to eq(agent: :research, response: "Paris", handoffs: [])
+    end
+
+    it "offers no tool to a custom agent whose call takes only the slice" do
+      custom = Class.new { def call(slice) = "Saw #{slice.size} message(s)" }.new
+      router = instance_double(Chorus::Router, route: :custom)
+      agents = { custom: custom, coder: Chorus::Agents::CoderAgent.new(client: client) }
+      orchestrator = described_class.new(client: client, router: router, agents: agents, handoffs: true)
+
+      expect(orchestrator.handle("Hello")).to eq(agent: :custom, response: "Saw 1 message(s)", handoffs: [])
+    end
+
+    it "offers no tool when there is no other agent" do
+      allow(client).to receive(:chat).and_return("Fixed")
+      agents = { coder: Chorus::Agents::CoderAgent.new(client: client) }
+      orchestrator = described_class.new(client: client, agents: agents, handoffs: true,
+                                         router: instance_double(Chorus::Router, route: :coder))
+
+      orchestrator.handle("Fix it")
+
+      expect(client).to have_received(:chat).with(system_prompt: Chorus::Agents::CoderAgent::SYSTEM_PROMPT,
+                                                  messages: [{ role: "user", content: "Fix it" }])
+    end
+
+    it "records nothing when the consulted agent fails" do
+      allow(client).to receive(:chat) do |tool_handler: nil, **|
+        raise Chorus::RefusalError.new(partial_text: "") unless tool_handler
+
+        tool_handler.call("ask_agent", { agent: "coder", task: task })
+      end
+
+      expect { orchestrator.handle("What is the Luhn checksum?") }.to raise_error(Chorus::RefusalError)
+      expect(orchestrator.context.full_history).to be_empty
+    end
+
+    it "is on for a default orchestrator when Chorus.configure turns it on" do
+      Chorus.configure { |config| config.handoffs = true }
+
+      expect(described_class.new(client: client).handle("What is the Luhn checksum?")).to have_key(:handoffs)
+    end
+
+    it "is off by default: no tool, and the usual return value" do
+      allow(client).to receive(:chat).and_return("Paris")
+
+      expect(described_class.new(client: client).handle("What is the capital of France?"))
+        .to eq(agent: :research, response: "Paris")
+      expect(client).to have_received(:chat).with(system_prompt: Chorus::Agents::ResearchAgent::SYSTEM_PROMPT,
+                                                  messages: [{ role: "user",
+                                                               content: "What is the capital of France?" }])
     end
   end
 

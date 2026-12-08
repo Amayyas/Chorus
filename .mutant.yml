@@ -20,3 +20,5 @@ matcher:
     - Chorus::LLMRouter
     - Chorus::Stores::FileStore
     - Chorus::Agents::PlannerAgent
+    - Chorus::Client::Completion
+    - Chorus::Handoff

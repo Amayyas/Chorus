@@ -49,6 +49,11 @@ module Chorus
   # routing and passes this to its `on_fallback` callback.
   class RoutingError < StandardError; end
 
+  # Raised by a Chorus::Client tool handler to send an error result back to
+  # the model (`is_error: true`) instead of a normal result. Never reaches
+  # the caller: the model reads the message and carries on (ADR 0012).
+  class ToolError < StandardError; end
+
   # The planner's model answered with a plan Chorus can't run: not JSON, no
   # steps, more than `max_steps`, or a step with an unknown agent or no task
   # (ADR 0011). Raised by Chorus::Orchestrator#plan before any step runs, so

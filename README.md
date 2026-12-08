@@ -139,6 +139,9 @@ useful in tests. The settings:
   model instead (see below).
 - `store` (default `nil`): where conversations are saved (see
   [Saving conversations](#saving-conversations)).
+- `handoffs` (default `false`): `true` lets the agent answering a message
+  consult another agent partway through (see
+  [Letting agents consult each other](#letting-agents-consult-each-other)).
 
 Calls go through Anthropic's official Ruby SDK (the `anthropic` gem), so
 credentials can also come from `ANTHROPIC_AUTH_TOKEN` or an `ant auth login`
@@ -312,6 +315,44 @@ result[:steps]
 [ADR 0011](docs/adr/0011-split-a-request-into-a-plan-on-request.md)
 explains the design.
 
+### Letting agents consult each other
+
+With handoffs on, the agent answering a message can ask another agent for
+help partway through its answer, then carry on with the result. For
+example, the research agent explaining an algorithm can ask the coder for
+a working snippet:
+
+```ruby
+orchestrator = Chorus::Orchestrator.new(handoffs: true) # or config.handoffs = true
+result = orchestrator.handle("What is a Bloom filter? Show me a small Ruby version.")
+result[:agent]    # => :research
+result[:response] # => "A Bloom filter is ... Here's a small version: class BloomFilter ..."
+result[:handoffs] # => [{ agent: :coder, task: "Write a minimal Bloom filter class in Ruby", response: "..." }]
+```
+
+- **How:** the agent is given an `ask_agent` tool naming the other agents.
+  When it calls the tool, Chorus runs the named agent and returns its
+  answer to the first agent as the tool's result. The first agent then
+  writes the reply.
+- **What the consulted agent sees:** its usual view of the conversation,
+  plus your message and the task it was handed.
+- **Limits:** at most 3 handoffs per message. A consulted agent can't
+  consult anyone in turn.
+- **The conversation records** your message and the reply, as usual. The
+  handoffs appear only in `result[:handoffs]`.
+- **Cost:** every call of an agent answering a message carries the tool's
+  definition, and each handoff adds two calls: one for the consulted agent,
+  and one for the first agent to carry on. That's why handoffs are off by
+  default. With them off, nothing changes.
+- **Errors:** if the consulted agent's call fails, the whole message fails
+  and nothing is recorded, as with any other failed call.
+
+Unlike [a plan](#splitting-a-request-across-agents), which splits a
+request up front because you asked for one, a handoff happens when the
+agent finds it needs help.
+[ADR 0012](docs/adr/0012-let-an-agent-consult-another-through-a-tool.md)
+explains the design.
+
 ### Searching the web
 
 The `:web` agent answers questions that need current information (news,
@@ -455,7 +496,7 @@ No test makes a network call — `Chorus::Client` is always mocked.
 
 `examples/demo.rb` simulates a 9-message conversation across coding,
 research, writing, web search, review and memory tasks, then sends one
-request to `plan`. It makes REAL API calls (unlike the test suite).
+request to `plan`, and one to an orchestrator with handoffs on. It makes REAL API calls (unlike the test suite).
 Requires `ANTHROPIC_API_KEY`:
 
 ```bash
@@ -464,7 +505,8 @@ ANTHROPIC_API_KEY="sk-ant-..." ruby examples/demo.rb
 
 For each message, the script prints the message received, the agent chosen
 by the router, the size of the context slice sent, and the response. For
-the plan, it prints each step's agent and task, then the planner's answer.
+the plan, it prints each step's agent and task, then the planner's answer;
+for the handoff, the agents consulted, then the reply.
 
 ### In a web app
 
@@ -546,6 +588,8 @@ the reviewer reads the previous answer in full (ADR 0010).
 ```
 lib/chorus/
 ├── client.rb              # sole point of contact with the Anthropic API (official `anthropic` gem)
+├── client/
+│   └── completion.rb       # runs one request until the turn ends (pause_turn, client tools)
 ├── errors.rb              # Chorus's error classes (API failures, refusals, cut-off answers)
 ├── agent.rb                # base class: factors out the call to Client
 ├── agents/
@@ -563,6 +607,7 @@ lib/chorus/
 │   └── message_format.rb   # how messages are written to and read from a store
 ├── router.rb               # default router: keyword matching, no API call
 ├── llm_router.rb           # opt-in router: asks a small model which agent
+├── handoff.rb              # opt-in ask_agent tool: one agent consults another mid-answer
 └── orchestrator.rb         # entry point: handle(user_message), plan(user_message)
 ```
 
@@ -624,9 +669,11 @@ This version proves the concept with a minimal but complete foundation. It
 intentionally does not include:
 
 - **Explicit agent handoff** — an agent cannot delegate to another mid-response;
-  each message is handled by a single agent from start to finish.
-  `Orchestrator#plan` now splits a request across agents up front (see
-  [Splitting a request across agents](#splitting-a-request-across-agents)).
+  each message is handled by a single agent from start to finish. Both now
+  exist: `Orchestrator#plan` splits a request across agents up front (see
+  [Splitting a request across agents](#splitting-a-request-across-agents)),
+  and with handoffs on an agent can consult another partway through (see
+  [Letting agents consult each other](#letting-agents-consult-each-other)).
 - **LLM-generated summaries** — the other-agents summary in `slice_for` is a
   simple concatenation of truncated subjects, not an API call.
 
