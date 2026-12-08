@@ -74,12 +74,50 @@ RSpec.describe Chorus::Stores::FileStore do
     end
   end
 
-  describe "#delete" do
-    it "removes a conversation" do
+  describe "#load_summaries" do
+    let(:summary) { { level: 1, from: 1, to: 10, text: "The user fixed a parser." } }
+
+    it "returns [] for a conversation with no summaries" do
       store.append("abc", [message("Hello")])
+
+      expect(store.load_summaries("abc")).to eq([])
+    end
+
+    it "returns what was appended, in order, with string keys" do
+      merged = { level: 2, from: 1, to: 50, text: "Several fixes." }
+      store.append_summary("abc", summary)
+      store.append_summary("abc", merged)
+
+      expect(store.load_summaries("abc")).to eq([stringified(summary), stringified(merged)])
+    end
+
+    it "ignores a final line cut short by a crash" do
+      store.append_summary("abc", summary)
+      File.write(File.join(directory, "abc.summaries.jsonl"), '{"level":2,"fr', mode: "a")
+
+      expect(store.load_summaries("abc")).to eq([stringified(summary)])
+    end
+  end
+
+  describe "#append_summary" do
+    it "writes each summary as one JSON line, apart from the messages" do
+      store.append("abc", [message("Hello")])
+      store.append_summary("abc", { level: 1, from: 1, to: 10, text: "Hi." })
+
+      lines = File.readlines(File.join(directory, "abc.summaries.jsonl"))
+      expect(lines.map { |line| JSON.parse(line) }).to eq([{ "level" => 1, "from" => 1, "to" => 10, "text" => "Hi." }])
+      expect(store.load("abc").size).to eq(1)
+    end
+  end
+
+  describe "#delete" do
+    it "removes a conversation and its summaries" do
+      store.append("abc", [message("Hello")])
+      store.append_summary("abc", { level: 1, from: 1, to: 10, text: "Hi." })
       store.delete("abc")
 
       expect(store.load("abc")).to eq([])
+      expect(store.load_summaries("abc")).to eq([])
     end
 
     it "does nothing for a conversation that doesn't exist" do
@@ -93,6 +131,8 @@ RSpec.describe Chorus::Stores::FileStore do
         expect { store.load(bad_id) }.to raise_error(ArgumentError, /conversation_id must be/)
         expect { store.append(bad_id, [message("Hi")]) }.to raise_error(ArgumentError)
         expect { store.delete(bad_id) }.to raise_error(ArgumentError)
+        expect { store.load_summaries(bad_id) }.to raise_error(ArgumentError)
+        expect { store.append_summary(bad_id, {}) }.to raise_error(ArgumentError)
       end
     end
 

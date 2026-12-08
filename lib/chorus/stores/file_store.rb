@@ -11,11 +11,21 @@ module Chorus
     # processes sharing the directory can't interleave writes, and an
     # exchange is never split.
     #
+    # With summaries on, it also saves each finished summary (ADR 0014) as
+    # one line of `<directory>/<id>.summaries.jsonl`, the same way.
+    #
     # Any object with `load` and `append` (same signatures) can be a store;
-    # see Chorus::Context.
+    # see Chorus::Context. `append_summary` and `load_summaries` are
+    # optional: without them, summaries are kept in memory only.
     class FileStore
       # Letters, digits, `_` and `-`: an id can't point outside the directory.
       ID_FORMAT = /\A[\w-]{1,128}\z/
+
+      MESSAGES_EXTENSION = ".jsonl"
+
+      # Ids can't contain a dot, so no id's messages file can be named like
+      # another id's summaries file.
+      SUMMARIES_EXTENSION = ".summaries.jsonl"
 
       # @return [String] where conversation files live
       attr_reader :directory
@@ -32,13 +42,7 @@ module Chorus
       #   conversation that has none
       # @raise [ArgumentError] if the id isn't valid
       def load(conversation_id)
-        path = path_for(conversation_id)
-        return [] unless File.exist?(path)
-
-        File.open(path) do |file|
-          file.flock(File::LOCK_SH)
-          complete_lines(file.read).flat_map { |line| JSON.parse(line).fetch("messages") }
-        end
+        read_lines(path_for(conversation_id)).flat_map { |line| JSON.parse(line).fetch("messages") }
       end
 
       # Saves `messages` together, as one line.
@@ -49,31 +53,63 @@ module Chorus
       # @return [void]
       # @raise [ArgumentError] if the id isn't valid
       def append(conversation_id, messages)
-        line = "#{JSON.generate(messages: messages)}\n"
-        File.open(path_for(conversation_id), "a") do |file|
-          file.flock(File::LOCK_EX)
-          file.write(line)
-          file.flush
-        end
+        append_line(path_for(conversation_id), JSON.generate(messages: messages))
       end
 
-      # Removes a conversation; does nothing if it doesn't exist.
+      # @param conversation_id [String]
+      # @return [Array<Hash>] the saved summaries, in the order they were
+      #   saved, each with `"level"`, `"from"`, `"to"` and `"text"`; `[]` if
+      #   there are none
+      # @raise [ArgumentError] if the id isn't valid
+      def load_summaries(conversation_id)
+        read_lines(path_for(conversation_id, SUMMARIES_EXTENSION)).map { |line| JSON.parse(line) }
+      end
+
+      # Saves one finished summary, as one line.
+      #
+      # @param conversation_id [String]
+      # @param summary [Hash] `level`, `from`, `to` and `text`
+      # @return [void]
+      # @raise [ArgumentError] if the id isn't valid
+      def append_summary(conversation_id, summary)
+        append_line(path_for(conversation_id, SUMMARIES_EXTENSION), JSON.generate(summary))
+      end
+
+      # Removes a conversation and its summaries; does nothing if they
+      # don't exist.
       #
       # @param conversation_id [String]
       # @return [void]
       # @raise [ArgumentError] if the id isn't valid
       def delete(conversation_id)
-        FileUtils.rm_f(path_for(conversation_id))
+        FileUtils.rm_f([path_for(conversation_id), path_for(conversation_id, SUMMARIES_EXTENSION)])
       end
 
       private
 
-      def path_for(conversation_id)
+      def path_for(conversation_id, extension = MESSAGES_EXTENSION)
         unless conversation_id.is_a?(String) && ID_FORMAT.match?(conversation_id)
           raise ArgumentError, "conversation_id must be 1-128 letters, digits, _ or -, got #{conversation_id.inspect}"
         end
 
-        File.join(@directory, "#{conversation_id}.jsonl")
+        File.join(@directory, "#{conversation_id}#{extension}")
+      end
+
+      def read_lines(path)
+        return [] unless File.exist?(path)
+
+        File.open(path) do |file|
+          file.flock(File::LOCK_SH)
+          complete_lines(file.read)
+        end
+      end
+
+      def append_line(path, json)
+        File.open(path, "a") do |file|
+          file.flock(File::LOCK_EX)
+          file.write("#{json}\n")
+          file.flush
+        end
       end
 
       # Every line but a final one with no newline: that can only be a write

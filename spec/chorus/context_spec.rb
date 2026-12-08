@@ -415,6 +415,8 @@ RSpec.describe Chorus::Context do
           @calls += 1
           "summary of #{lines.count { |line| line.start_with?('User:') }} new exchange(s)" unless failing
         end
+
+        def merge(summaries) = "merged #{summaries.size}"
       end.new
     end
 
@@ -426,9 +428,9 @@ RSpec.describe Chorus::Context do
       context.record_turn(user_message: "Now add tests", response: "Added", agent: :coder)
     end
 
-    it "replaces both subject lines with the running summary, and keeps recent turns verbatim" do
+    it "replaces both subject lines with the layered summary, and keeps recent turns verbatim" do
       expect(context.slice_for(:coder, "Next task")).to eq(
-        [{ role: "user", content: "[Conversation so far] summary of 3 new exchange(s)" },
+        [{ role: "user", content: "[Conversation so far]\nExchanges 1–3: summary of 3 new exchange(s)" },
          { role: "user", content: "Now add tests" },
          { role: "assistant", content: "Added" },
          { role: "user", content: "Next task" }]
@@ -442,7 +444,7 @@ RSpec.describe Chorus::Context do
 
       context.record_turn(user_message: "Thanks", response: "You're welcome", agent: :research)
       expect(context.slice_for(:coder, "Next task").first[:content])
-        .to eq("[Conversation so far] summary of 1 new exchange(s)")
+        .to eq("[Conversation so far]\nExchanges 1–4: summary of 1 new exchange(s)")
     end
 
     it "falls back to the subject lines when the summary call fails" do
@@ -474,6 +476,8 @@ RSpec.describe Chorus::Context do
           @recorded_meanwhile = !writer.join(2).nil?
           "summary"
         end
+
+        def merge(_summaries) = "merged"
       end.new
       context = described_class.new(summaries: recording)
       recording.context = context
@@ -488,18 +492,74 @@ RSpec.describe Chorus::Context do
       expect(described_class.new(summaries: summarizer).slice_for(:coder, "First task"))
         .to eq([{ role: "user", content: "First task" }])
     end
+
+    context "with a store that saves summaries" do
+      let(:store) do
+        Class.new do
+          attr_reader :saved, :summaries
+
+          def initialize
+            @saved = Hash.new { |hash, id| hash[id] = [] }
+            @summaries = Hash.new { |hash, id| hash[id] = [] }
+          end
+
+          def load(id) = saved[id].map { |message| message.transform_keys(&:to_s) }
+          def append(id, messages) = saved[id].concat(messages)
+          def load_summaries(id) = summaries[id].map { |summary| summary.transform_keys(&:to_s) }
+          def append_summary(id, summary) = summaries[id] << summary
+        end.new
+      end
+
+      def stored_context = described_class.new(store: store, conversation_id: "abc", summaries: summarizer)
+
+      def record(context, count)
+        count.times { |index| context.record_turn(user_message: "Question #{index}", response: "Answer", agent: :web) }
+      end
+
+      it "saves each sealed summary, and a later context starts from it" do
+        first = stored_context
+        record(first, 10)
+        first.slice_for(:coder, "Next task")
+
+        expect(store.summaries).to eq("abc" => [{ level: 1, from: 1, to: 10, text: "summary of 10 new exchange(s)" }])
+
+        record(first, 2)
+        expect(stored_context.slice_for(:coder, "Next task").first[:content]).to eq(
+          "[Conversation so far]\nExchanges 1–10: summary of 10 new exchange(s)\n\n" \
+          "Exchanges 11–12: summary of 2 new exchange(s)"
+        )
+      end
+    end
+
+    { "neither" => [], "only load_summaries" => [:load_summaries],
+      "only append_summary" => [:append_summary] }.each do |kind, methods|
+      it "keeps summaries in memory with a store that has #{kind} of the summary methods" do
+        store = Class.new do
+          def load(_id) = []
+          def append(_id, _messages) = nil
+          methods.each { |method| define_method(method) { |*| raise "#{method} called" } }
+        end.new
+        context = described_class.new(store: store, conversation_id: "abc", summaries: summarizer)
+        context.record_turn(user_message: "Hi", response: "Hello", agent: :research)
+
+        expect(context.slice_for(:coder, "Next task").first[:content])
+          .to eq("[Conversation so far]\nExchange 1: summary of 1 new exchange(s)")
+      end
+    end
   end
 
   describe ".new" do
     it "uses subject lines by default" do
-      expect(described_class.new.instance_variable_get(:@running_summary)).to be_nil
+      expect(described_class.new.instance_variable_get(:@layered_summary)).to be_nil
     end
 
     it "builds a default summarizer for summaries: :llm" do
       Chorus.configure { |config| config.api_key = "test-key" }
+      allow(Chorus::LayeredSummary).to receive(:new).and_call_original
 
-      expect(described_class.new(summaries: :llm).instance_variable_get(:@running_summary))
-        .to be_a(Chorus::RunningSummary)
+      expect(described_class.new(summaries: :llm).instance_variable_get(:@layered_summary))
+        .to be_a(Chorus::LayeredSummary)
+      expect(Chorus::LayeredSummary).to have_received(:new).with(an_instance_of(Chorus::Summarizer))
     end
 
     it "takes the summaries setting from Chorus.configure" do
@@ -508,12 +568,25 @@ RSpec.describe Chorus::Context do
         config.summaries = :llm
       end
 
-      expect(described_class.new.instance_variable_get(:@running_summary)).to be_a(Chorus::RunningSummary)
+      expect(described_class.new.instance_variable_get(:@layered_summary)).to be_a(Chorus::LayeredSummary)
     end
 
     it "rejects any other summaries value" do
-      expect { described_class.new(summaries: :fancy) }
-        .to raise_error(ArgumentError, "summaries must be :subjects, :llm or a summarizer, got :fancy")
+      expect { described_class.new(summaries: :fancy) }.to raise_error(
+        ArgumentError, "summaries must be :subjects, :llm or a summarizer (with summarize and merge), got :fancy"
+      )
+    end
+
+    it "rejects a summarizer that can't merge" do
+      summarizer = Class.new { def summarize(_summary, _lines) = "summary" }.new
+
+      expect { described_class.new(summaries: summarizer) }.to raise_error(ArgumentError, /with summarize and merge/)
+    end
+
+    it "rejects a summarizer that can only merge" do
+      summarizer = Class.new { def merge(_summaries) = "merged" }.new
+
+      expect { described_class.new(summaries: summarizer) }.to raise_error(ArgumentError, /with summarize and merge/)
     end
 
     it "defaults to 5 own turns and 10 summary subjects" do

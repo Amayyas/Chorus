@@ -2,7 +2,7 @@
 
 require_relative "stores/message_format"
 require_relative "transcript"
-require_relative "running_summary"
+require_relative "layered_summary"
 require_relative "summarizer"
 
 module Chorus
@@ -13,8 +13,8 @@ module Chorus
   # entire conversation to every agent, `slice_for` builds a small, targeted
   # view of the context. See the comments inside `slice_for` for the exact
   # rules, and docs/adr/0001 and 0003 for why they are what they are. By
-  # default no LLM call is involved; with summaries on (ADR 0013), a small
-  # model keeps a running summary of the conversation for the slices.
+  # default no LLM call is involved; with summaries on (ADR 0014), a small
+  # model keeps a layered summary of the conversation for the slices.
   #
   # Safe to share across threads (ADR 0005): every read and write of the log
   # holds one lock, and `record_turn` saves a question and its reply as an
@@ -25,7 +25,8 @@ module Chorus
   # With a store and a conversation id (ADR 0008), the history is loaded
   # from the store once, when the context is created, and every new message
   # is saved through it as it's recorded. Without them, history lives only
-  # in this object's memory.
+  # in this object's memory. With summaries on and a store that saves
+  # summaries too, the finished summaries are loaded and saved the same way.
   class Context
     Message = Struct.new(:role, :content, :agent, :timestamp, keyword_init: true)
 
@@ -66,9 +67,11 @@ module Chorus
     #   to; nil keeps the history in memory only
     # @param summaries [Symbol, #summarize] how a slice tells an agent about
     #   the rest of the conversation: :subjects (subject lines, no API call),
-    #   :llm (a running summary written by a default Chorus::Summarizer,
-    #   ADR 0013), or your own summarizer, e.g.
-    #   `Chorus::Summarizer.new(on_fallback: ...)`
+    #   :llm (a layered summary written by a default Chorus::Summarizer,
+    #   ADR 0014), or your own summarizer, answering `summarize` and
+    #   `merge`, e.g. `Chorus::Summarizer.new(on_fallback: ...)`. A store
+    #   that answers `load_summaries` and `append_summary` keeps the
+    #   finished summaries too.
     # @raise [ArgumentError] if either limit is not an Integer in range, if
     #   `conversation_id` is given without a store, or if `summaries` is
     #   none of the above
@@ -78,11 +81,12 @@ module Chorus
                    summaries: Chorus.configuration.summaries)
       @max_own_turns = validate_limit(:max_own_turns, max_own_turns, minimum: 0)
       @max_summary_subjects = validate_limit(:max_summary_subjects, max_summary_subjects, minimum: 1)
-      @running_summary = running_summary_for(summaries)
+      summarizer = summarizer_for(summaries)
       @lock = Mutex.new
       @conversation_id = conversation_id
       @store = store_for(store, conversation_id)
       @messages = @store ? @store.load(conversation_id).map { |saved| Stores::MessageFormat.load(saved) } : []
+      @layered_summary = layered_summary_for(summarizer)
     end
 
     # Records one exchange: the user's message and the agent's reply, appended
@@ -145,10 +149,11 @@ module Chorus
     # Each summary line lists at most `max_summary_subjects` subjects, so the
     # whole slice stays bounded however long the conversation runs (#4).
     #
-    # With summaries on (ADR 0013), parts 1 and 2 are replaced by one
-    # "[Conversation so far]" message holding the running summary, brought
-    # up to date first (at most one small API call, made outside the lock).
-    # If that call fails, the slice falls back to parts 1 and 2.
+    # With summaries on (ADR 0014), parts 1 and 2 are replaced by one
+    # "[Conversation so far]" message holding the layered summary, brought
+    # up to date first (small API calls, made outside the lock: usually
+    # one, sometimes a merge too). If bringing it up to date fails, the
+    # slice falls back to parts 1 and 2.
     #
     # The Anthropic API only requires the conversation to start with a `user`
     # turn; consecutive same-role turns are merged server-side, so we don't
@@ -204,24 +209,39 @@ module Chorus
 
     private
 
-    # The running summary, up to date with every exchange recorded so far,
+    # The layered summary, up to date with every exchange recorded so far,
     # or nil when summaries are off, nothing has been said, or the summary
-    # call failed. Called outside the lock: it may make an API call.
+    # call failed. Called outside the lock: it may make API calls.
     def conversation_summary
-      return unless @running_summary
+      return unless @layered_summary
 
-      @running_summary.text_for(@lock.synchronize { Transcript.exchanges(@messages) })
+      @layered_summary.text_for(@lock.synchronize { Transcript.exchanges(@messages) })
     end
 
-    def running_summary_for(summaries)
+    def summarizer_for(summaries)
       case summaries
       when :subjects then nil
-      when :llm then RunningSummary.new(Summarizer.new)
+      when :llm then Summarizer.new
       else
-        return RunningSummary.new(summaries) if summaries.respond_to?(:summarize)
+        return summaries if summaries.respond_to?(:summarize) && summaries.respond_to?(:merge)
 
-        raise ArgumentError, "summaries must be :subjects, :llm or a summarizer, got #{summaries.inspect}"
+        raise ArgumentError,
+              "summaries must be :subjects, :llm or a summarizer (with summarize and merge), got #{summaries.inspect}"
       end
+    end
+
+    # Loads and saves the finished summaries through the store when it
+    # can (ADR 0014); otherwise they're kept in memory only.
+    def layered_summary_for(summarizer)
+      return unless summarizer
+      return LayeredSummary.new(summarizer) unless saves_summaries?
+
+      LayeredSummary.new(summarizer, saved: @store.load_summaries(@conversation_id),
+                                     save: ->(summary) { @store.append_summary(@conversation_id, summary) })
+    end
+
+    def saves_summaries?
+      @store.respond_to?(:load_summaries) && @store.respond_to?(:append_summary)
     end
 
     # Saves `messages` (one `append`, so all or none) and only then adds them
@@ -247,7 +267,7 @@ module Chorus
       slice = []
 
       if summary
-        slice << { role: "user", content: "[Conversation so far] #{summary}" }
+        slice << { role: "user", content: "[Conversation so far]\n#{summary}" }
       else
         others = other_agents_summary(agent_name)
         slice << { role: "user", content: "[Other agents' context] #{others}" } if others
@@ -260,7 +280,7 @@ module Chorus
     end
 
     # This agent's own past: a summary line for its turns older than
-    # `max_own_turns` (if any, and unless the running summary covers them),
+    # `max_own_turns` (if any, and unless the layered summary covers them),
     # then its most recent turns verbatim, so it can pick up where it left
     # off instead of starting cold each time.
     def own_history_for(agent_name, earlier_work:)

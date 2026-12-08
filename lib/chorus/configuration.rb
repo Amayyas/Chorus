@@ -49,7 +49,8 @@ module Chorus
 
     # @return [Symbol, #summarize] how slices tell an agent about the rest
     #   of the conversation: :subjects (subject lines, no API call), :llm (a
-    #   running summary written by a small model, ADR 0013) or a summarizer
+    #   layered summary written by a small model, ADR 0014) or a summarizer
+    #   answering `summarize` and `merge`
     attr_accessor :summaries
 
     # @return [Boolean] whether agents answering through Orchestrator#handle
