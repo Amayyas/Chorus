@@ -13,7 +13,7 @@ module Chorus
       PROMPT
 
       # What Chorus::LLMRouter's model reads when choosing an agent.
-      DESCRIPTION = "Writes, debugs, reviews and explains code, and answers programming questions."
+      DESCRIPTION = "Writes, debugs and explains code, and answers programming questions."
 
       def initialize(client:)
         super

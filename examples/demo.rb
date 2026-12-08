@@ -19,6 +19,8 @@ MESSAGES = [
   # per search) and answers with its sources.
   "What's the latest stable Ruby release, and when did it come out?",
   "I'm getting an exception when I call my palindrome function on an empty string — why?",
+  # Routed to the reviewer, which reads the previous answer in full.
+  "Critique that answer: is the fix complete?",
   # Routed to the memory agent, which reads a transcript of the whole
   # conversation instead of a slice.
   "Can you recall the questions I asked you earlier, apart from the programming ones?"

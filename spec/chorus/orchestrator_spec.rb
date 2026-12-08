@@ -42,6 +42,18 @@ RSpec.describe Chorus::Orchestrator do
     )
   end
 
+  it "routes a request for a review to the reviewer, with the previous answer in full" do
+    orchestrator.handle("There's a bug in my code")
+    result = orchestrator.handle("Review that answer")
+
+    expect(result[:agent]).to eq(:reviewer)
+    review = "<task>\nThere's a bug in my code\n</task>\n\n<answer agent=\"coder\">\nmocked response\n</answer>" \
+             "\n\n<request>\nReview that answer\n</request>"
+    expect(client).to have_received(:chat).with(
+      system_prompt: Chorus::Agents::ReviewerAgent::SYSTEM_PROMPT, messages: [{ role: "user", content: review }]
+    )
+  end
+
   it "gives a custom agent object without slice_from the usual slice" do
     custom = Class.new { def call(slice) = "Saw #{slice.size} message(s)" }.new
     router = instance_double(Chorus::Router, route: :custom)

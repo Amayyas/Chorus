@@ -28,7 +28,7 @@ RSpec.describe Chorus::LLMRouter do
 
       expect(sent_request[:output_schema]).to eq(
         type: "object",
-        properties: { agent: { type: "string", enum: %w[coder research web memory] } },
+        properties: { agent: { type: "string", enum: %w[coder research web memory reviewer] } },
         required: ["agent"],
         additionalProperties: false
       )
@@ -129,7 +129,8 @@ RSpec.describe Chorus::LLMRouter do
       expect(router.agents).to eq(coder: Chorus::Agents::CoderAgent::DESCRIPTION,
                                   research: Chorus::Agents::ResearchAgent::DESCRIPTION,
                                   web: Chorus::Agents::WebSearchAgent::DESCRIPTION,
-                                  memory: Chorus::Agents::MemoryAgent::DESCRIPTION)
+                                  memory: Chorus::Agents::MemoryAgent::DESCRIPTION,
+                                  reviewer: Chorus::Agents::ReviewerAgent::DESCRIPTION)
     end
 
     it "accepts custom agents, with names as strings or symbols" do
@@ -171,7 +172,7 @@ RSpec.describe Chorus::LLMRouter do
           "type" => "json_schema",
           "schema" => {
             "type" => "object",
-            "properties" => { "agent" => { "type" => "string", "enum" => %w[coder research web memory] } },
+            "properties" => { "agent" => { "type" => "string", "enum" => %w[coder research web memory reviewer] } },
             "required" => ["agent"], "additionalProperties" => false
           }
         }

@@ -25,6 +25,13 @@ RSpec.describe Chorus::Router do
     # A coding word wins over a memory word; a memory word over a time word.
     "Fix the bug I mentioned earlier" => :coder,
     "What was the latest thing I asked you to remember?" => :memory,
+    "Review that answer" => :reviewer,
+    "Critique your answer, focusing on performance" => :reviewer,
+    # A review word wins over every other word, coding words included.
+    "Review my code for bugs" => :reviewer,
+    "Can you review what you said earlier?" => :reviewer,
+    # Whole words only: these don't ask for a critique.
+    "What did the reviewers decide?" => :research,
     # Topic words alone don't mean "current": these stay with :research.
     "What is price elasticity?" => :research,
     "How do weather forecasts work?" => :research
