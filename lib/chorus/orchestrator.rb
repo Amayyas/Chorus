@@ -7,6 +7,7 @@ require_relative "agents/coder_agent"
 require_relative "agents/research_agent"
 require_relative "agents/web_search_agent"
 require_relative "agents/memory_agent"
+require_relative "agents/reviewer_agent"
 
 module Chorus
   # Main entry point of Chorus. Ties together the Router, Context and Agents:
@@ -104,7 +105,8 @@ module Chorus
         coder: Chorus::Agents::CoderAgent.new(client: @client),
         research: Chorus::Agents::ResearchAgent.new(client: @client),
         web: Chorus::Agents::WebSearchAgent.new(client: @client),
-        memory: Chorus::Agents::MemoryAgent.new(client: @client)
+        memory: Chorus::Agents::MemoryAgent.new(client: @client),
+        reviewer: Chorus::Agents::ReviewerAgent.new(client: @client)
       }
     end
   end

@@ -66,17 +66,20 @@ result = orchestrator.handle("What's the latest news on the Mars mission?")
 
 Under the hood, on every call:
 
-1. The router picks the agent (`:coder`, `:research`, `:web` or `:memory`): by keywords in the
+1. The router picks the agent (`:coder`, `:research`, `:web`, `:memory` or
+   `:reviewer`): by keywords in the
    message (`Chorus::Router`, the default), or by asking a small model if
    you opt in (`Chorus::LLMRouter`, see
    [Routing with a model](#routing-with-a-model)).
 2. `Chorus::Context#slice_for` builds the relevant context slice for that
-   agent. The memory agent is the one exception: it reads a transcript of
-   the conversation instead (see
-   [Asking about the conversation](#asking-about-the-conversation)).
+   agent. Two agents read something else instead: the memory agent reads a
+   transcript of the conversation (see
+   [Asking about the conversation](#asking-about-the-conversation)), and
+   the reviewer reads the previous answer in full (see
+   [Asking for a review](#asking-for-a-review)).
 3. The agent (`Chorus::Agents::CoderAgent`, `ResearchAgent`,
-   `WebSearchAgent` or `MemoryAgent`) sends that slice to the Anthropic API
-   via `Chorus::Client`.
+   `WebSearchAgent`, `MemoryAgent` or `ReviewerAgent`) sends that slice to
+   the Anthropic API via `Chorus::Client`.
 4. The response is recorded in `Chorus::Context`, tagged with the name of the
    agent that produced it.
 
@@ -184,7 +187,7 @@ the design.
 
 ### Asking about the conversation
 
-Every other agent sees only a slice: its own recent exchanges, and
+Most agents see only a slice: their own recent exchanges, and
 one-line subjects for the rest. So none of them can answer "what did I ask
 you earlier?" or "what did the coder suggest?". The `:memory` agent can.
 It reads a transcript of the conversation, with who said what, and answers
@@ -212,6 +215,36 @@ orchestrator.handle("What did I ask you about earlier?")
 
 [ADR 0009](docs/adr/0009-let-a-memory-agent-read-the-transcript.md)
 explains why this one agent gets more than a slice.
+
+### Asking for a review
+
+The `:reviewer` agent critiques the answer you just got, whichever agent
+gave it. It reads that answer in full, with the message it answered, then
+your request, which can say what to look for:
+
+```ruby
+orchestrator.handle("Write a function that checks if a string is a palindrome")
+orchestrator.handle("Critique that answer: does it handle punctuation?")
+# => { agent: :reviewer, response: "1. It treats \"A man, a plan...\" as ..." }
+```
+
+It lists the problems it finds, most important first, and gives a
+corrected version only when they call for one. Nothing is reviewed unless
+you ask: a review costs one call, which sends one full answer.
+
+- **Routing:** the keyword router sends it every message containing
+  `review` or `critique`, before checking any other word, so "review my
+  code" goes to `:reviewer`, not `:coder`. That also catches messages that
+  don't ask for a critique ("write a review of this book");
+  [`LLMRouter`](#routing-with-a-model) can tell them apart.
+- **What it reviews:** the latest answer by any other agent. It skips its
+  own reviews, so "critique it more harshly" still reviews the original
+  answer, but it can't reach further back. If no agent has answered yet,
+  it reviews what you pasted into the request ("review this function:
+  …"), or says there is nothing to review.
+
+[ADR 0010](docs/adr/0010-review-the-previous-answer-on-request.md)
+explains the design.
 
 ### Searching the web
 
@@ -248,8 +281,8 @@ explains the design.
 
 The default router matches keywords. It's free and instant, but it can't
 tell "how does this function work?" from "how does the economy function?",
-and it sends anything without a coding word, a memory word like "earlier"
-or a time word like "latest" to `:research`. You can opt in
+and it sends anything without a review word, a coding word, a memory word
+like "earlier" or a time word like "latest" to `:research`. You can opt in
 to `Chorus::LLMRouter`, which asks **Claude Haiku 5.5** which agent should
 answer:
 
@@ -353,9 +386,9 @@ No test makes a network call — `Chorus::Client` is always mocked.
 
 ## Running the demo
 
-`examples/demo.rb` simulates a 7-message conversation across coding,
-research, web search and memory tasks, and makes REAL API calls (unlike the test
-suite).
+`examples/demo.rb` simulates an 8-message conversation across coding,
+research, web search, review and memory tasks, and makes REAL API calls
+(unlike the test suite).
 Requires `ANTHROPIC_API_KEY`:
 
 ```bash
@@ -435,10 +468,10 @@ flowchart LR
 ```
 
 The other agents' answers are never sent, only what they were asked, so
-a slice has a size limit, however long the conversation gets. The
-memory agent is the one exception: to answer questions about the
-conversation itself, it reads a transcript of the last 30 exchanges
-instead (ADR 0009).
+a slice has a size limit, however long the conversation gets. Two agents
+are exceptions: to answer questions about the conversation itself, the
+memory agent reads a transcript of the last 30 exchanges (ADR 0009), and
+the reviewer reads the previous answer in full (ADR 0010).
 
 ### Files
 
@@ -451,7 +484,8 @@ lib/chorus/
 │   ├── coder_agent.rb      # :coder — code, debugging, explaining code
 │   ├── research_agent.rb   # :research — research, synthesis, factual Q&A
 │   ├── web_search_agent.rb # :web — current information, via server-side web search
-│   └── memory_agent.rb     # :memory — questions about the conversation itself
+│   ├── memory_agent.rb     # :memory — questions about the conversation itself
+│   └── reviewer_agent.rb   # :reviewer — critiques the previous answer, on request
 ├── configuration.rb        # Chorus.configure: app-wide defaults
 ├── context.rb              # full history + slice_for (the core of the concept)
 ├── stores/

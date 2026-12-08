@@ -159,6 +159,56 @@ RSpec.describe Chorus::Context do
     end
   end
 
+  describe "#last_exchange" do
+    it "is nil before any agent has answered" do
+      context.add_message(role: :user, content: "Hello")
+
+      expect(context.last_exchange).to be_nil
+    end
+
+    it "is the latest answer, in full, with the message it answered" do
+      context.record_turn(user_message: "Fix this bug", response: "Fixed", agent: :coder)
+      context.record_turn(user_message: "What is Ruby?", response: "A language. #{'x' * 500}", agent: :research)
+
+      expect(context.last_exchange).to eq(task: "What is Ruby?", agent: :research,
+                                          response: "A language. #{'x' * 500}")
+    end
+
+    it "skips the answers of the agents it excludes" do
+      context.record_turn(user_message: "Fix this bug", response: "Fixed", agent: :coder)
+      context.record_turn(user_message: "Review that", response: "Looks fine", agent: :reviewer)
+
+      expect(context.last_exchange(excluding: [:reviewer]))
+        .to eq(task: "Fix this bug", agent: :coder, response: "Fixed")
+    end
+
+    it "is nil if every answer is by an excluded agent" do
+      context.record_turn(user_message: "Review this", response: "Nothing to review", agent: :reviewer)
+
+      expect(context.last_exchange(excluding: [:reviewer])).to be_nil
+    end
+
+    it "skips assistant messages recorded without an agent" do
+      context.record_turn(user_message: "Fix this bug", response: "Fixed", agent: :coder)
+      context.add_message(role: :assistant, content: "(system note)")
+
+      expect(context.last_exchange).to eq(task: "Fix this bug", agent: :coder, response: "Fixed")
+    end
+
+    it "skips user messages, even ones recorded with an agent" do
+      context.record_turn(user_message: "Fix this bug", response: "Fixed", agent: :coder)
+      context.add_message(role: :user, content: "Thanks", agent: :research)
+
+      expect(context.last_exchange).to eq(task: "Fix this bug", agent: :coder, response: "Fixed")
+    end
+
+    it "has no task when the answer wasn't preceded by a user message" do
+      context.add_message(role: :assistant, content: "Welcome!", agent: :research)
+
+      expect(context.last_exchange).to eq(task: nil, agent: :research, response: "Welcome!")
+    end
+  end
+
   describe "#last_agent" do
     it "is nil before any agent has answered" do
       context.add_message(role: :user, content: "Hello")

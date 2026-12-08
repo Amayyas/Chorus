@@ -165,6 +165,25 @@ module Chorus
       [{ role: "user", content: "<transcript>\n#{transcript}\n</transcript>\n\n<question>\n#{task}\n</question>" }]
     end
 
+    # The reviewer's view (ADR 0010): the latest answer recorded by an agent
+    # not in `excluding`, in full, with the user message it answered.
+    # Assistant messages recorded without an agent are skipped, as in
+    # #last_agent.
+    #
+    # @param excluding [Array<Symbol>] agents whose answers to skip, e.g. the
+    #   reviewer's own
+    # @return [Hash, nil] `{task:, agent:, response:}`, where `task` is nil if
+    #   the answer wasn't preceded by a user message; nil if there is no such
+    #   answer
+    def last_exchange(excluding: [])
+      @lock.synchronize do
+        index = @messages.rindex do |message|
+          message.role == :assistant && message.agent && !excluding.include?(message.agent)
+        end
+        exchange_ending_at(index) if index
+      end
+    end
+
     private
 
     # The last `max_turns` exchanges, one line per message, after a count of
@@ -292,6 +311,11 @@ module Chorus
     # @return [String, nil] the content of the user message right before
     #   `@messages[index]`, or nil if there isn't one (e.g. this is the first
     #   message, or the previous entry wasn't a user turn).
+    def exchange_ending_at(index)
+      answer = @messages.fetch(index)
+      { task: preceding_user_message(index), agent: answer.agent, response: answer.content }
+    end
+
     def preceding_user_message(index)
       return nil unless index.positive?
 
