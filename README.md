@@ -350,26 +350,34 @@ explains the design.
 
 `handle` gives each message to one agent. When a request needs several,
 such as research and then code, call `plan` instead. A planner splits the
-request into steps, names an agent for each, runs them in order, then
-writes one answer from their results:
+request into steps, names an agent for each and the earlier steps each
+one needs, runs them, then writes one answer from their results:
 
 ```ruby
 result = orchestrator.plan("Explain how the Luhn checksum works, then write a Ruby method for it")
 result[:response] # => "The Luhn checksum doubles every second digit ... def luhn_valid?(number) ..."
 result[:steps]
-# => [{ agent: :research, task: "Explain how the Luhn checksum works", response: "..." },
-#     { agent: :coder, task: "Write a Ruby method that validates a number with Luhn", response: "..." }]
+# => [{ agent: :research, task: "Explain how the Luhn checksum works", after: [], response: "..." },
+#     { agent: :coder, task: "Write a Ruby method that validates a number with Luhn", after: [1],
+#       response: "..." }]
 ```
 
 - **Each step sees** what its agent normally sees of the conversation,
-  plus your request and the full results of the steps before it, so the
-  coder can build on the research.
+  plus your request and the full results of the steps it lists in
+  `after` (numbered from 1), so the coder can build on the research. It
+  doesn't see the other steps' results.
+- **Steps run at the same time** when they don't need each other: each
+  starts in its own thread as soon as the steps it lists are done. A plan
+  in which each step needs the one before it runs in order. `steps` keeps
+  the plan's order, whatever order they finished in.
 - **The conversation records** your request and the final answer, as one
   exchange by `:planner`. The steps aren't recorded.
 - **Cost:** one call to plan, one per step, and one to write the answer
-  (skipped when the plan has a single step). That's up to 7 calls one
-  after another, at most 5 of them steps. To allow fewer steps, pass your
-  own planner:
+  (skipped when the plan has a single step). That's up to 7 calls, at most
+  5 of them steps. A plan takes about as long as its longest chain of
+  steps that need each other, but up to 5 calls can run at once, so it
+  can reach your rate limits sooner. To allow fewer steps, pass your own
+  planner:
 
   ```ruby
   client = Chorus::Client.new
@@ -378,15 +386,18 @@ result[:steps]
   orchestrator = Chorus::Orchestrator.new(client: client, planner: planner)
   ```
 
-- **Errors:** if the planner's answer can't be run (no steps, too many, or
-  an agent that doesn't exist), `plan` raises `Chorus::PlanningError`
-  before any step runs. As with `handle`, nothing is recorded when a call
-  fails, so you can retry, or send the message to `handle` instead.
+- **Errors:** if the planner's answer can't be run (no steps, too many, an
+  agent that doesn't exist, or an `after` that names anything but earlier
+  steps), `plan` raises `Chorus::PlanningError` before any step runs. When
+  a step fails, the steps already running finish, no new step starts, and
+  the first error is raised. As with `handle`, nothing is recorded when a
+  call fails, so you can retry, or send the message to `handle` instead.
 - **Routing:** no router ever starts a plan. You decide when a request is
   worth the extra calls.
 
-[ADR 0011](docs/adr/0011-split-a-request-into-a-plan-on-request.md)
-explains the design.
+[ADR 0016](docs/adr/0016-run-independent-plan-steps-in-parallel.md)
+explains the design, building on
+[ADR 0011](docs/adr/0011-split-a-request-into-a-plan-on-request.md).
 
 ### Letting agents consult each other
 
@@ -626,7 +637,8 @@ For each message, the script prints the message received, the agent chosen
 by the router, the size of what that agent is sent (its slice, or the
 transcript or previous answer for the memory and reviewer agents), and the
 response. For
-the plan, it prints each step's agent and task, then the planner's answer;
+the plan, it prints each step's agent, task and the steps it needed, then
+the planner's answer;
 for the handoff, the agents consulted, then the reply. With summaries on,
 it prints the summary the coder's next slice would open with, then two
 summaries of the conversation's halves merged into one, as a long
@@ -737,6 +749,7 @@ lib/chorus/
 ├── router.rb               # default router: keyword matching, no API call
 ├── llm_router.rb           # opt-in router: asks a small model which agent
 ├── handoff.rb              # opt-in ask_agent tool: one agent consults another mid-answer
+├── step_runner.rb          # runs a plan's steps, each as soon as the steps it needs are done
 └── orchestrator.rb         # entry point: handle(user_message), plan(user_message)
 ```
 

@@ -99,8 +99,10 @@ separator
 puts "Plan request: #{PLAN_REQUEST}"
 begin
   result = orchestrator.plan(PLAN_REQUEST)
+  # Steps that don't need each other ran at the same time (ADR 0016).
   result[:steps].each_with_index do |step, index|
-    puts "Step #{index + 1}, by #{step[:agent]}: #{step[:task]}"
+    needs = step[:after].empty? ? "" : " (after step #{step[:after].join(', ')})"
+    puts "Step #{index + 1}, by #{step[:agent]}#{needs}: #{step[:task]}"
   end
   puts "Answer written by the planner:"
   puts result[:response]

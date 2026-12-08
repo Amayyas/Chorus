@@ -5,6 +5,7 @@ require_relative "usage"
 require_relative "router"
 require_relative "llm_router"
 require_relative "handoff"
+require_relative "step_runner"
 require_relative "agents/coder_agent"
 require_relative "agents/research_agent"
 require_relative "agents/web_search_agent"
@@ -86,9 +87,13 @@ module Chorus
     # a request needs more than one agent ("research X, then write code for
     # it").
     #
-    # One call plans the steps; each step then runs in order, its agent
-    # seeing its usual view of the conversation plus the earlier steps'
-    # results; a last call writes the answer (skipped for a one-step plan).
+    # One call plans the steps, each listing the earlier steps it needs
+    # (ADR 0016). Each step then runs, in its own thread, as soon as those
+    # are done, so independent steps run at the same time; its agent sees
+    # its usual view of the conversation plus the results it listed. A last
+    # call writes the answer (skipped for a one-step plan). If a step
+    # fails, the steps already running finish, no new one starts, and the
+    # first error is raised.
     # Only the user's message and that answer are recorded, as one exchange
     # by :planner, once everything has succeeded.
     #
@@ -96,7 +101,8 @@ module Chorus
     #
     # @param user_message [String] the request to plan
     # @return [Hash] `{agent: :planner, response: String, steps: [{agent:,
-    #   task:, response:}, ...], usage: Chorus::Usage}`
+    #   task:, after:, response:}, ...], usage: Chorus::Usage}`, the steps
+    #   in plan order
     # @raise [Chorus::PlanningError] if the plan can't be run
     # @raise [Chorus::APIError, Chorus::ResponseError] if a call fails
     def plan(user_message)
@@ -126,11 +132,8 @@ module Chorus
 
     def run_plan(user_message)
       planner = self.planner
-      steps = planner.plan(@context.slice_for(planner.name, user_message))
-      done = steps.each_with_object([]) do |step, results|
-        results << step.merge(response: run_step(planner, user_message, results, step))
-      end
-      response = done.one? ? done.first[:response] : planner.answer(user_message, done)
+      done = run_steps(planner, user_message, planner.plan(@context.slice_for(planner.name, user_message)))
+      response = done.one? ? done.first.fetch(:response) : planner.answer(user_message, done)
 
       @context.record_turn(user_message: user_message, response: response, agent: planner.name)
 
@@ -162,10 +165,16 @@ module Chorus
       handoff if handoff.available?
     end
 
-    def run_step(planner, user_message, done, step)
-      agent = @agents.fetch(step[:agent])
-      task = planner.step_task(user_message, done, step[:task])
-      agent.call(slice_for(agent, step[:agent], task))
+    # Every step, with its `response`, in plan order.
+    def run_steps(planner, user_message, steps)
+      responses = StepRunner.new(steps).run { |step, earlier| run_step(planner, user_message, earlier, step) }
+      steps.zip(responses).map { |step, response| step.merge(response: response) }
+    end
+
+    def run_step(planner, user_message, earlier, step)
+      agent = @agents.fetch(step.fetch(:agent))
+      task = planner.step_task(user_message, earlier, step.fetch(:task))
+      agent.call(slice_for(agent, step.fetch(:agent), task))
     end
 
     # The agent builds its own view if it can (Agent#slice_from); a custom
