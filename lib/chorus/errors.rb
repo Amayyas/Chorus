@@ -49,6 +49,12 @@ module Chorus
   # routing and passes this to its `on_fallback` callback.
   class RoutingError < StandardError; end
 
+  # The planner's model answered with a plan Chorus can't run: not JSON, no
+  # steps, more than `max_steps`, or a step with an unknown agent or no task
+  # (ADR 0011). Raised by Chorus::Orchestrator#plan before any step runs, so
+  # nothing is recorded; the caller can send the message to `handle` instead.
+  class PlanningError < StandardError; end
+
   # Raised when the API call succeeded (HTTP 200) but did not produce a
   # complete answer. Rescue this to handle every such case at once.
   class ResponseError < StandardError
