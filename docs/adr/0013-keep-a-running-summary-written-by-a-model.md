@@ -1,6 +1,6 @@
 # 0013. Keep a running summary of the conversation, written by a small model, as an opt-in
 
-- **Status:** Accepted
+- **Status:** Superseded by [0014](0014-summarize-long-conversations-in-layers.md)
 - **Date:** 2026-12-08
 - **Issues:** #16
 
