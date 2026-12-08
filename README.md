@@ -87,8 +87,8 @@ The slice stays bounded however long the conversation runs: an agent sees
 its own last 5 exchanges in full, and anything older, along with what other
 agents worked on, appears only as a short list of topics (at most 10 per
 list). Both limits can be changed (see [Configuration](#configuration)).
-Those topic lists can be replaced by a running summary written by a small
-model (see [Summarizing with a model](#summarizing-with-a-model)).
+Those topic lists can be replaced by summaries written by a small model
+(see [Summarizing with a model](#summarizing-with-a-model)).
 
 ### Configuration
 
@@ -142,7 +142,7 @@ useful in tests. The settings:
 - `store` (default `nil`): where conversations are saved (see
   [Saving conversations](#saving-conversations)).
 - `summaries` (default `:subjects`): `:llm` replaces the topic lists in
-  each slice with a running summary written by a small model (see
+  each slice with layered summaries written by a small model (see
   [Summarizing with a model](#summarizing-with-a-model)).
 - `handoffs` (default `false`): `true` lets the agent answering a message
   consult another agent partway through (see
@@ -185,7 +185,10 @@ orchestrator.handle("Now add tests for it") # sees the first exchange
   recorded, as for any other failed turn.
 - **Any object with `load(id)` and `append(id, messages)` can be a store**,
   e.g. one backed by your database. `append` must save all the messages
-  it's given, or none of them.
+  it's given, or none of them. With
+  [summaries](#summarizing-with-a-model) on, a store can also keep them by
+  adding `load_summaries(id)` and `append_summary(id, summary)`; `FileStore`
+  does, in `conversations/6f1c2e0a.summaries.jsonl`.
 
 Files grow with each exchange and are never compacted. The slice sent to
 the model stays bounded, but loading reads the whole file, so long-running
@@ -202,9 +205,9 @@ each question and nothing of the answers. If the research agent found that
 a gem is deprecated, the coder sees only "research: Is this gem still
 maintained?".
 
-With summaries on, a small model keeps a running summary of the
-conversation, covering what was asked and what each agent concluded, and
-every slice starts with it instead of the two lists:
+With summaries on, a small model summarizes the conversation, covering
+what was asked and what each agent concluded, and every slice starts with
+those summaries instead of the two lists:
 
 ```ruby
 Chorus.configure do |config|
@@ -212,29 +215,49 @@ Chorus.configure do |config|
 end
 ```
 
-- **Model:** Claude Haiku 5.5, at low effort, for a summary of about 200
-  words.
-- **When it's updated:** only when a slice is built and new exchanges were
-  recorded since the last update. One call folds them into the summary
-  then, so that's at most one extra call per message, and none between the
-  steps of a plan. Its input is the summary so far plus the new exchanges.
+The conversation is summarized in layers, so recent exchanges keep their
+detail and a long conversation stays short:
+
+```text
+[Conversation so far]
+Exchanges 1–50: The user built a CSV importer with the coder; research found …
+
+Exchanges 51–60: The user asked the writer for release notes …
+
+Exchanges 61–63: The coder added streaming to the importer …
+```
+
+- **Blocks:** the latest exchanges have a running summary, updated with
+  each message. Once it covers 10 exchanges it's sealed and never
+  rewritten, and a new one starts.
+- **Layers:** every 5 sealed summaries are merged into one, and every 5 of
+  those into one again, and so on. A slice holds at most 4 summaries per
+  layer, plus the latest one.
+- **Model:** Claude Haiku 5.5, at low effort, for summaries of about 200
+  words each.
+- **Cost:** a call is made only when a slice is built and new exchanges
+  were recorded since the last update, so at most one extra call per
+  message and none between the steps of a plan. On top of that comes one
+  merge call every 50 exchanges (one more every 250, and so on).
 - **What stays the same:** an agent's own recent exchanges still follow,
   in full. The memory and reviewer agents keep their own views.
-- **Where it lives:** in memory, in the `Context`. A conversation loaded
-  from a [store](#saving-conversations) rebuilds it on first use from its
-  last 30 exchanges, which in a web app means one call per request that
-  creates its `Context`.
+- **Where they live:** in the `Context`, and in the
+  [store](#saving-conversations) if it keeps summaries, as `FileStore`
+  does. A conversation loaded from such a store picks up where it left
+  off, with one call for the latest exchanges. With a store that doesn't,
+  the summaries start again from the last 30 exchanges.
 - **If a summary call fails,** the slice falls back to the topic lists, and
-  the message is answered anyway. To hear about those failures, pass your
-  own summarizer:
+  the message is answered anyway; a failed merge is retried at the next
+  message. To hear about those failures, pass your own summarizer:
 
   ```ruby
   summarizer = Chorus::Summarizer.new(on_fallback: ->(error) { warn "summary: #{error.message}" })
   context = Chorus::Context.new(summaries: summarizer)
   ```
 
-[ADR 0013](docs/adr/0013-keep-a-running-summary-written-by-a-model.md)
-explains the design.
+[ADR 0014](docs/adr/0014-summarize-long-conversations-in-layers.md)
+explains the design, which replaced the single running summary of
+[ADR 0013](docs/adr/0013-keep-a-running-summary-written-by-a-model.md).
 
 ### Writing for a reader
 
@@ -653,10 +676,10 @@ lib/chorus/
 ├── configuration.rb        # Chorus.configure: app-wide defaults
 ├── context.rb              # full history + slice_for (the core of the concept)
 ├── transcript.rb           # formats exchanges as "User: ..." / "coder: ..." lines
-├── summarizer.rb           # opt-in: writes the running summary with a small model
-├── running_summary.rb      # opt-in: keeps that summary up to date, one update at a time
+├── summarizer.rb           # opt-in: writes and merges summaries with a small model
+├── layered_summary.rb      # opt-in: blocks of 10 exchanges, merged 5 at a time
 ├── stores/
-│   ├── file_store.rb       # saves conversations as JSON Lines files
+│   ├── file_store.rb       # saves conversations (and their summaries) as JSON Lines files
 │   └── message_format.rb   # how messages are written to and read from a store
 ├── router.rb               # default router: keyword matching, no API call
 ├── llm_router.rb           # opt-in router: asks a small model which agent
@@ -729,8 +752,8 @@ intentionally does not include:
   [Letting agents consult each other](#letting-agents-consult-each-other)).
 - **LLM-generated summaries** — the other-agents summary in `slice_for` is a
   simple concatenation of truncated subjects, not an API call. That is
-  still the default; a running summary written by a model is now an opt-in
-  (see [Summarizing with a model](#summarizing-with-a-model)).
+  still the default; layered summaries written by a model are now an
+  opt-in (see [Summarizing with a model](#summarizing-with-a-model)).
 
 See [open issues](https://github.com/Amayyas/Chorus/issues) for the full,
 up-to-date backlog — the list above is the original MVP scope, not a

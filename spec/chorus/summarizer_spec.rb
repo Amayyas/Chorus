@@ -41,6 +41,28 @@ RSpec.describe Chorus::Summarizer do
     end
   end
 
+  describe "#merge" do
+    it "sends the summaries, oldest first, with the merge prompt, and returns one summary" do
+      expect(summarizer.merge(["Exchanges 1–10: Ruby.", "Exchanges 11–20: Python."]))
+        .to eq("The user is fixing a parser; the coder found the bug.")
+
+      content = "<summary>\nExchanges 1–10: Ruby.\n</summary>\n\n<summary>\nExchanges 11–20: Python.\n</summary>"
+      expect(client).to have_received(:chat).with(
+        system_prompt: described_class::MERGE_PROMPT,
+        messages: [{ role: "user", content: content }],
+        max_tokens: described_class::MAX_TOKENS
+      )
+    end
+
+    it "returns nil and reports the error when the call fails" do
+      error = Chorus::OverloadedError.new("busy")
+      allow(client).to receive(:chat).and_raise(error)
+
+      expect(summarizer.merge(["Exchanges 1–10: Ruby."])).to be_nil
+      expect(failures).to eq([error])
+    end
+  end
+
   it "returns nil without a callback too" do
     allow(client).to receive(:chat).and_raise(Chorus::OverloadedError.new("busy"))
 

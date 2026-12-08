@@ -3,8 +3,8 @@
 module Chorus
   # Formats a conversation as readable text, one line per message, each
   # prefixed with its speaker ("User", or the agent's name). Used by the
-  # memory agent's transcript (ADR 0009) and by the running summary's input
-  # (ADR 0013).
+  # memory agent's transcript (ADR 0009) and by the layered summary's input
+  # (ADR 0014).
   module Transcript
     # @param messages [Array<Chorus::Context::Message>] oldest first
     # @return [Array<Array<Chorus::Context::Message>>] the messages grouped
