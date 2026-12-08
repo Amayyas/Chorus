@@ -504,7 +504,9 @@ ANTHROPIC_API_KEY="sk-ant-..." ruby examples/demo.rb
 ```
 
 For each message, the script prints the message received, the agent chosen
-by the router, the size of the context slice sent, and the response. For
+by the router, the size of what that agent is sent (its slice, or the
+transcript or previous answer for the memory and reviewer agents), and the
+response. For
 the plan, it prints each step's agent and task, then the planner's answer;
 for the handoff, the agents consulted, then the reply.
 

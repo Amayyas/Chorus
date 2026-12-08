@@ -38,21 +38,34 @@ def separator
 end
 
 begin
-  orchestrator = Chorus::Orchestrator.new
+  client = Chorus::Client.new
 rescue Chorus::MissingAPIKeyError => e
   warn "Error: #{e.message}"
   exit 1
 end
+
+# The default agents, built here so the demo can show what each one is sent:
+# most get their slice of the conversation, but the memory and reviewer
+# agents build their own view of it (Agent#slice_from).
+agents = {
+  coder: Chorus::Agents::CoderAgent.new(client: client),
+  research: Chorus::Agents::ResearchAgent.new(client: client),
+  web: Chorus::Agents::WebSearchAgent.new(client: client),
+  memory: Chorus::Agents::MemoryAgent.new(client: client),
+  reviewer: Chorus::Agents::ReviewerAgent.new(client: client),
+  writer: Chorus::Agents::WriterAgent.new(client: client)
+}
+orchestrator = Chorus::Orchestrator.new(client: client, agents: agents)
 
 MESSAGES.each_with_index do |message, index|
   separator
   puts "Message ##{index + 1}: #{message}"
 
   agent_name = Chorus::Router.new.route(message)
-  context_slice = orchestrator.context.slice_for(agent_name, message)
+  sent = agents.fetch(agent_name).slice_from(orchestrator.context, message)
 
   puts "Agent chosen by the router: #{agent_name}"
-  puts "Context slice size sent: #{context_slice.size} message(s)"
+  puts "Context sent: #{sent.size} message(s), #{sent.sum { |turn| turn[:content].size }} characters"
 
   begin
     result = orchestrator.handle(message)
