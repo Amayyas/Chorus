@@ -37,6 +37,20 @@ def separator
   puts "-" * 80
 end
 
+# What a result's API calls used (ADR 0015): its totals, then each call's
+# purpose and agent.
+def print_usage(usage)
+  calls = usage.calls.map { |call| [call.purpose, call.agent].compact.join(" ") }
+  puts "Usage: #{usage.input_tokens} input and #{usage.output_tokens} output tokens, " \
+       "over #{calls.size} call(s): #{calls.join(', ')}"
+end
+
+# Every API call the demo makes, including those of a message that fails,
+# reaches this callback; it's totalled per model at the end. Set before any
+# client is created, since clients read it when they're built.
+ALL_CALLS = []
+Chorus.configure { |config| config.on_usage = ->(call) { ALL_CALLS << call } }
+
 begin
   client = Chorus::Client.new
 rescue Chorus::MissingAPIKeyError => e
@@ -78,6 +92,7 @@ MESSAGES.each_with_index do |message, index|
 
   puts "Agent response:"
   puts result[:response]
+  print_usage(result[:usage])
 end
 
 separator
@@ -89,6 +104,7 @@ begin
   end
   puts "Answer written by the planner:"
   puts result[:response]
+  print_usage(result[:usage])
 rescue Chorus::PlanningError, Chorus::ResponseError, Chorus::APIError => e
   puts "No answer for this plan: #{e.message}"
 end
@@ -104,6 +120,7 @@ begin
   puts "Answered by #{result[:agent]}, after #{result[:handoffs].size} handoff(s):"
   result[:handoffs].each { |handoff| puts "  asked #{handoff[:agent]}: #{handoff[:task]}" }
   puts result[:response]
+  print_usage(result[:usage])
 rescue Chorus::ResponseError, Chorus::APIError => e
   puts "No answer for this message: #{e.message}"
 end
@@ -117,29 +134,41 @@ puts "With summaries on"
 summary_failures = []
 summarizer = Chorus::Summarizer.new(on_fallback: ->(error) { summary_failures << error })
 history = orchestrator.context.full_history
-summarized = Chorus::Context.new(summaries: summarizer)
-history.each { |message| summarized.add_message(role: message.role, content: message.content, agent: message.agent) }
-puts "The coder's next slice opens with:"
-puts summarized.slice_for(:coder, "Now add tests for the palindrome function.").first[:content]
 
-# In a long conversation, every 5 sealed summaries are merged into one.
-# That starts after 50 exchanges, so here the two halves of the conversation
-# are summarized separately, then merged.
-exchanges = Chorus::Transcript.exchanges(history)
-if exchanges.size >= 2
-  first_half, second_half = exchanges.each_slice((exchanges.size / 2.0).ceil).to_a
-  halves = [[first_half, 1], [second_half, first_half.size + 1]].map do |half, from|
-    text = summarizer.summarize(nil, Chorus::Transcript.lines(half, half.size))
-    "Exchanges #{from}–#{from + half.size - 1}: #{text}" if text
-  end
+# These calls aren't made by handle or plan, so Usage.collect counts them.
+summary_usage = Chorus::Usage.collect do
+  summarized = Chorus::Context.new(summaries: summarizer)
+  history.each { |message| summarized.add_message(role: message.role, content: message.content, agent: message.agent) }
+  puts "The coder's next slice opens with:"
+  puts summarized.slice_for(:coder, "Now add tests for the palindrome function.").first[:content]
 
-  if halves.all?
-    merged = summarizer.merge(halves)
-    puts "Summaries of each half, merged into one:"
-    puts merged if merged
+  # In a long conversation, every 5 sealed summaries are merged into one.
+  # That starts after 50 exchanges, so here the two halves of the
+  # conversation are summarized separately, then merged.
+  exchanges = Chorus::Transcript.exchanges(history)
+  if exchanges.size >= 2
+    first_half, second_half = exchanges.each_slice((exchanges.size / 2.0).ceil).to_a
+    halves = [[first_half, 1], [second_half, first_half.size + 1]].map do |half, from|
+      text = summarizer.summarize(nil, Chorus::Transcript.lines(half, half.size))
+      "Exchanges #{from}–#{from + half.size - 1}: #{text}" if text
+    end
+
+    if halves.all?
+      merged = summarizer.merge(halves)
+      puts "Summaries of each half, merged into one:"
+      puts merged if merged
+    end
   end
 end
 summary_failures.each { |error| puts "A summary call failed: #{error.message}" }
+print_usage(summary_usage)
+
+separator
+puts "Every API call the demo made, by model (through config.on_usage):"
+ALL_CALLS.group_by(&:model).each do |model, calls|
+  puts "  #{model}: #{calls.size} call(s), #{calls.sum(&:input_tokens)} input and " \
+       "#{calls.sum(&:output_tokens)} output tokens, #{calls.sum(&:web_search_requests)} web search(es)"
+end
 
 separator
 puts "Conversation finished. Full history (#{orchestrator.context.full_history.size} messages) available via orchestrator.context.full_history."

@@ -79,7 +79,8 @@ module Chorus
         system_prompt: @system_prompt,
         messages: [{ role: "user", content: user_turn(message, previous_agent) }],
         max_tokens: MAX_TOKENS,
-        output_schema: @output_schema
+        output_schema: @output_schema,
+        purpose: :router
       )
       agent_named_in(answer)
     rescue APIError, ResponseError, RoutingError => e

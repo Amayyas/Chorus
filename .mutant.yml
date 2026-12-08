@@ -25,3 +25,5 @@ matcher:
     - Chorus::LayeredSummary
     - Chorus::Summarizer
     - Chorus::Transcript
+    - Chorus::Usage
+    - Chorus::Usage::Call

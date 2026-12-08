@@ -57,6 +57,11 @@ module Chorus
     #   may consult another agent partway through their answer (ADR 0012)
     attr_accessor :handoffs
 
+    # @return [#call, nil] receives each Chorus::Usage::Call as an API call
+    #   ends, e.g. for logging or budgets (ADR 0015); used by every Client
+    #   created afterwards, including those LLMRouter and Summarizer build
+    attr_accessor :on_usage
+
     def initialize
       @api_key = nil
       @model = Client::DEFAULT_MODEL
@@ -70,6 +75,7 @@ module Chorus
       @store = nil
       @handoffs = false
       @summaries = :subjects
+      @on_usage = nil
     end
   end
 

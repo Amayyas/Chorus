@@ -20,7 +20,8 @@ RSpec.describe Chorus::Summarizer do
     expect(client).to have_received(:chat).with(
       system_prompt: described_class::SYSTEM_PROMPT,
       messages: [{ role: "user", content: content }],
-      max_tokens: described_class::MAX_TOKENS
+      max_tokens: described_class::MAX_TOKENS,
+      purpose: :summary
     )
   end
 
@@ -50,7 +51,8 @@ RSpec.describe Chorus::Summarizer do
       expect(client).to have_received(:chat).with(
         system_prompt: described_class::MERGE_PROMPT,
         messages: [{ role: "user", content: content }],
-        max_tokens: described_class::MAX_TOKENS
+        max_tokens: described_class::MAX_TOKENS,
+        purpose: :merge
       )
     end
 

@@ -2,6 +2,7 @@
 
 require "anthropic"
 require_relative "errors"
+require_relative "usage"
 require_relative "client/completion"
 
 module Chorus
@@ -82,6 +83,8 @@ module Chorus
     # @param max_retries [Integer] retries after a retryable failure; 0 to
     #   fail on the first error.
     # @param timeout [Numeric] seconds to wait for each attempt.
+    # @param on_usage [#call, nil] receives each Chorus::Usage::Call as a
+    #   `chat` call ends, even one that then raises (ADR 0015)
     # @raise [Chorus::MissingAPIKeyError] if no credentials can be found
     # @raise [ArgumentError] if effort is not nil or one of EFFORT_LEVELS
     #
@@ -90,13 +93,15 @@ module Chorus
     # rubocop:disable-next Metrics/ParameterLists
     def initialize(api_key: Chorus.configuration.api_key, model: Chorus.configuration.model,
                    effort: Chorus.configuration.effort, fallbacks: Chorus.configuration.fallbacks,
-                   max_retries: Chorus.configuration.max_retries, timeout: Chorus.configuration.timeout)
+                   max_retries: Chorus.configuration.max_retries, timeout: Chorus.configuration.timeout,
+                   on_usage: Chorus.configuration.on_usage)
       validate_effort(effort)
       raise MissingAPIKeyError unless credentials_available?(api_key)
 
       @model = model
       @effort = effort
       @fallbacks = fallbacks
+      @on_usage = on_usage
       @anthropic = Anthropic::Client.new(api_key: api_key, max_retries: max_retries, timeout: timeout)
     end
 
@@ -116,7 +121,12 @@ module Chorus
     #   result as a String, or raises Chorus::ToolError to send back an error
     #   result instead. The turn then continues, at most MAX_TOOL_ROUNDS
     #   times. Without a handler, a client tool call ends the answer.
+    # @param purpose [Symbol] what the call is for, as its usage reports it
+    #   (ADR 0015): :agent, :plan, :router, :summary or :merge
+    # @param agent [Symbol, nil] the agent making the call, if any
     # @return [String] the text of Claude's response, across every round.
+    #   What it used goes to the open Chorus::Usage scope and to `on_usage`,
+    #   whether or not it raises.
     # @raise [Chorus::APIError] if the call fails (after the SDK's retries)
     # @raise [Chorus::RefusalError] if the model declined the request
     # @raise [Chorus::TruncatedResponseError] if the answer was cut off, or
@@ -124,15 +134,27 @@ module Chorus
     #
     # All optional keywords past the first two; see #initialize.
     def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS, output_schema: nil, tools: nil, # rubocop:disable Metrics/ParameterLists
-             tool_handler: nil)
+             tool_handler: nil, purpose: :agent, agent: nil)
       params = request_params(system_prompt, messages, max_tokens, output_schema)
       params[:tools] = tools if tools
-      message, text = Completion.new(params, tool_handler: tool_handler, create_message: method(:create_message)).run
-      check_stop_reason(message, text)
-      text
+      completion = Completion.new(params, tool_handler: tool_handler, create_message: method(:create_message))
+      begin
+        message, text = completion.run
+        check_stop_reason(message, text)
+        text
+      ensure
+        report_usage(completion.responses, purpose, agent)
+      end
     end
 
     private
+
+    def report_usage(responses, purpose, agent)
+      Usage::Call.from(responses, purpose: purpose, agent: agent).each do |call|
+        Usage.record(call)
+        @on_usage&.call(call)
+      end
+    end
 
     def create_message(params)
       @anthropic.beta.messages.create(**params)

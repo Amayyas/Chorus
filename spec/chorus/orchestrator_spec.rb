@@ -21,13 +21,13 @@ RSpec.describe Chorus::Orchestrator do
   it "routes a coding task to the coder agent and returns its response" do
     result = orchestrator.handle("There's a bug in my code")
 
-    expect(result).to eq(agent: :coder, response: "mocked response")
+    expect(result).to match(agent: :coder, response: "mocked response", usage: an_instance_of(Chorus::Usage))
   end
 
   it "routes a question about current events to the web search agent" do
     result = orchestrator.handle("What's the latest news on the Mars mission?")
 
-    expect(result).to eq(agent: :web, response: "mocked response")
+    expect(result).to match(agent: :web, response: "mocked response", usage: an_instance_of(Chorus::Usage))
     expect(client).to have_received(:chat).with(hash_including(tools: [hash_including(name: "web_search")]))
   end
 
@@ -38,7 +38,8 @@ RSpec.describe Chorus::Orchestrator do
     expect(result[:agent]).to eq(:memory)
     transcript = a_string_including("User: There's a bug in my code\n\ncoder: mocked response")
     expect(client).to have_received(:chat).with(
-      system_prompt: Chorus::Agents::MemoryAgent::SYSTEM_PROMPT, messages: [{ role: "user", content: transcript }]
+      system_prompt: Chorus::Agents::MemoryAgent::SYSTEM_PROMPT, messages: [{ role: "user", content: transcript }],
+      agent: :memory
     )
   end
 
@@ -50,7 +51,8 @@ RSpec.describe Chorus::Orchestrator do
     review = "<task>\nThere's a bug in my code\n</task>\n\n<answer agent=\"coder\">\nmocked response\n</answer>" \
              "\n\n<request>\nReview that answer\n</request>"
     expect(client).to have_received(:chat).with(
-      system_prompt: Chorus::Agents::ReviewerAgent::SYSTEM_PROMPT, messages: [{ role: "user", content: review }]
+      system_prompt: Chorus::Agents::ReviewerAgent::SYSTEM_PROMPT, messages: [{ role: "user", content: review }],
+      agent: :reviewer
     )
   end
 
@@ -66,7 +68,7 @@ RSpec.describe Chorus::Orchestrator do
   it "routes a research task to the research agent and returns its response" do
     result = orchestrator.handle("What is the capital of France?")
 
-    expect(result).to eq(agent: :research, response: "mocked response")
+    expect(result).to match(agent: :research, response: "mocked response", usage: an_instance_of(Chorus::Usage))
   end
 
   it "records both the user message and the agent's response in the context" do
@@ -83,7 +85,8 @@ RSpec.describe Chorus::Orchestrator do
 
     expect(client).to have_received(:chat).with(
       system_prompt: instance_of(String),
-      messages: [{ role: "user", content: "What is the capital of France?" }]
+      messages: [{ role: "user", content: "What is the capital of France?" }],
+      agent: :research
     )
   end
 
@@ -190,10 +193,11 @@ RSpec.describe Chorus::Orchestrator do
     end
 
     it "lets the agent consult another, and returns the reply with the handoffs" do
-      expect(orchestrator.handle("What is the Luhn checksum?")).to eq(
+      expect(orchestrator.handle("What is the Luhn checksum?")).to match(
         agent: :research,
         response: "Luhn doubles every second digit. def luhn?(number) = ...",
-        handoffs: [{ agent: :coder, task: task, response: "def luhn?(number) = ..." }]
+        handoffs: [{ agent: :coder, task: task, response: "def luhn?(number) = ..." }],
+        usage: an_instance_of(Chorus::Usage)
       )
     end
 
@@ -220,7 +224,8 @@ RSpec.describe Chorus::Orchestrator do
         messages: [{ role: "user", content: "There's a bug in my code" },
                    { role: "assistant", content: "Fixed" },
                    { role: "user",
-                     content: "<request>\nWhat is the Luhn checksum?\n</request>\n\n<task>\n#{task}\n</task>" }]
+                     content: "<request>\nWhat is the Luhn checksum?\n</request>\n\n<task>\n#{task}\n</task>" }],
+        agent: :coder
       )
     end
 
@@ -243,7 +248,7 @@ RSpec.describe Chorus::Orchestrator do
       allow(client).to receive(:chat).and_return("Paris")
 
       expect(orchestrator.handle("What is the capital of France?"))
-        .to eq(agent: :research, response: "Paris", handoffs: [])
+        .to match(agent: :research, response: "Paris", handoffs: [], usage: an_instance_of(Chorus::Usage))
     end
 
     it "offers no tool to a custom agent whose call takes only the slice" do
@@ -252,7 +257,8 @@ RSpec.describe Chorus::Orchestrator do
       agents = { custom: custom, coder: Chorus::Agents::CoderAgent.new(client: client) }
       orchestrator = described_class.new(client: client, router: router, agents: agents, handoffs: true)
 
-      expect(orchestrator.handle("Hello")).to eq(agent: :custom, response: "Saw 1 message(s)", handoffs: [])
+      expect(orchestrator.handle("Hello"))
+        .to match(agent: :custom, response: "Saw 1 message(s)", handoffs: [], usage: an_instance_of(Chorus::Usage))
     end
 
     it "offers no tool when there is no other agent" do
@@ -264,7 +270,7 @@ RSpec.describe Chorus::Orchestrator do
       orchestrator.handle("Fix it")
 
       expect(client).to have_received(:chat).with(system_prompt: Chorus::Agents::CoderAgent::SYSTEM_PROMPT,
-                                                  messages: [{ role: "user", content: "Fix it" }])
+                                                  messages: [{ role: "user", content: "Fix it" }], agent: :coder)
     end
 
     it "records nothing when the consulted agent fails" do
@@ -288,10 +294,11 @@ RSpec.describe Chorus::Orchestrator do
       allow(client).to receive(:chat).and_return("Paris")
 
       expect(described_class.new(client: client).handle("What is the capital of France?"))
-        .to eq(agent: :research, response: "Paris")
+        .to match(agent: :research, response: "Paris", usage: an_instance_of(Chorus::Usage))
       expect(client).to have_received(:chat).with(system_prompt: Chorus::Agents::ResearchAgent::SYSTEM_PROMPT,
                                                   messages: [{ role: "user",
-                                                               content: "What is the capital of France?" }])
+                                                               content: "What is the capital of France?" }],
+                                                  agent: :research)
     end
   end
 
@@ -321,11 +328,12 @@ RSpec.describe Chorus::Orchestrator do
     end
 
     it "runs each step with the agent the planner named, then answers from their results" do
-      expect(orchestrator.plan(request)).to eq(
+      expect(orchestrator.plan(request)).to match(
         agent: :planner,
         response: "final answer",
         steps: [{ agent: :research, task: "Explain Luhn", response: "result of Explain Luhn" },
-                { agent: :coder, task: "Implement Luhn", response: "result of Implement Luhn" }]
+                { agent: :coder, task: "Implement Luhn", response: "result of Implement Luhn" }],
+        usage: an_instance_of(Chorus::Usage)
       )
     end
 
@@ -355,7 +363,8 @@ RSpec.describe Chorus::Orchestrator do
 
       expect(client).to have_received(:chat).with(
         system_prompt: Chorus::Agents::PlannerAgent::ANSWER_PROMPT,
-        messages: [{ role: "user", content: a_string_starting_with("<request>\n#{request}\n</request>") }]
+        messages: [{ role: "user", content: a_string_starting_with("<request>\n#{request}\n</request>") }],
+        agent: :planner
       )
     end
 
@@ -448,6 +457,42 @@ RSpec.describe Chorus::Orchestrator do
     end
   end
 
+  # ADR 0015. The client double records one call per chat, as the real
+  # client does, named after its purpose and agent.
+  describe "usage" do
+    before do
+      allow(client).to receive(:chat) do |purpose: :agent, agent: nil, output_schema: nil, **|
+        zero = Chorus::Usage::FIELDS.to_h { |field| [field, 0] }
+        Chorus::Usage.record(Chorus::Usage::Call.new(purpose: purpose, agent: agent, model: "m", **zero,
+                                                     input_tokens: 10))
+        output_schema ? { steps: [{ agent: "research", task: "A" }, { agent: "coder", task: "B" }] }.to_json : "ok"
+      end
+    end
+
+    def purposes(result) = result[:usage].calls.map { |call| [call.purpose, call.agent] }
+
+    # The routing call's answer names no agent, so the message is routed by
+    # keyword: the call still counts.
+    it "counts every call #handle made for the message, routing included" do
+      router = Chorus::LLMRouter.new(client: client)
+      result = described_class.new(client: client, router: router).handle("There's a bug in my code")
+
+      expect(purposes(result)).to eq([[:router, nil], %i[agent coder]])
+      expect(result[:usage].input_tokens).to eq(20)
+    end
+
+    it "counts each message on its own" do
+      orchestrator.handle("Fix my parser")
+
+      expect(purposes(orchestrator.handle("Is the gem maintained?"))).to eq([%i[agent research]])
+    end
+
+    it "counts the planning call, every step and the answer in #plan" do
+      expect(purposes(orchestrator.plan("Explain it, then code it")))
+        .to eq([%i[plan planner], %i[agent research], %i[agent coder], %i[agent planner]])
+    end
+  end
+
   describe "with a saved conversation" do
     let(:tmpdir) { Dir.mktmpdir("chorus-orchestrator") }
     let(:store) { Chorus::Stores::FileStore.new(File.join(tmpdir, "conversations")) }
@@ -471,7 +516,8 @@ RSpec.describe Chorus::Orchestrator do
           { role: "user", content: "There's a bug in my code" },
           { role: "assistant", content: "mocked response" },
           { role: "user", content: "Now add tests for the code" }
-        ]
+        ],
+        agent: :coder
       )
     end
 

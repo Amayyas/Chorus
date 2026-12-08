@@ -66,7 +66,8 @@ RSpec.describe Chorus::Handoff do
       expect(client).to have_received(:chat).with(
         system_prompt: Chorus::Agents::CoderAgent::SYSTEM_PROMPT,
         messages: [{ role: "user",
-                     content: "<request>\nExplain Luhn, with code\n</request>\n\n<task>\nWrite luhn?\n</task>" }]
+                     content: "<request>\nExplain Luhn, with code\n</request>\n\n<task>\nWrite luhn?\n</task>" }],
+        agent: :coder
       )
     end
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "context"
+require_relative "usage"
 require_relative "router"
 require_relative "llm_router"
 require_relative "handoff"
@@ -68,22 +69,16 @@ module Chorus
     # Only the message and that reply are recorded. A failed consultation
     # fails the whole turn, like any other call.
     #
+    # Every API call made for the message (routing, a summary update, the
+    # agent's answer, consultations) is counted in its `usage:` (ADR 0015).
+    #
     # @param user_message [String] the incoming message to handle
-    # @return [Hash] `{agent: Symbol, response: String}`; with handoffs on,
-    #   also `handoffs: [{agent:, task:, response:}, ...]`
+    # @return [Hash] `{agent: Symbol, response: String, usage:
+    #   Chorus::Usage}`; with handoffs on, also `handoffs: [{agent:, task:,
+    #   response:}, ...]`
     # @raise [Chorus::APIError, Chorus::ResponseError] if an agent's call fails
     def handle(user_message)
-      agent_name = route(user_message)
-      agent = @agents.fetch(agent_name) { raise ArgumentError, "Unknown agent: #{agent_name}" }
-      handoff = handoff_for(agent, agent_name, user_message)
-
-      response = answer(agent, agent_name, user_message, handoff)
-
-      @context.record_turn(user_message: user_message, response: response, agent: agent_name)
-
-      result = { agent: agent_name, response: response }
-      result[:handoffs] = handoff ? handoff.handoffs : [] if @handoffs
-      result
+      with_usage { handle_message(user_message) }
     end
 
     # Splits `user_message` into steps for several agents and answers it
@@ -97,12 +92,39 @@ module Chorus
     # Only the user's message and that answer are recorded, as one exchange
     # by :planner, once everything has succeeded.
     #
+    # Every API call it makes is counted in its `usage:` (ADR 0015).
+    #
     # @param user_message [String] the request to plan
     # @return [Hash] `{agent: :planner, response: String, steps: [{agent:,
-    #   task:, response:}, ...]}`
+    #   task:, response:}, ...], usage: Chorus::Usage}`
     # @raise [Chorus::PlanningError] if the plan can't be run
     # @raise [Chorus::APIError, Chorus::ResponseError] if a call fails
     def plan(user_message)
+      with_usage { run_plan(user_message) }
+    end
+
+    # @return [Chorus::Agents::PlannerAgent] the planner #plan uses
+    def planner
+      @planner ||= Chorus::Agents::PlannerAgent.new(client: @client, agents: @agents.transform_values(&:description))
+    end
+
+    private
+
+    def handle_message(user_message)
+      agent_name = route(user_message)
+      agent = @agents.fetch(agent_name) { raise ArgumentError, "Unknown agent: #{agent_name}" }
+      handoff = handoff_for(agent, agent_name, user_message)
+
+      response = answer(agent, agent_name, user_message, handoff)
+
+      @context.record_turn(user_message: user_message, response: response, agent: agent_name)
+
+      result = { agent: agent_name, response: response }
+      result[:handoffs] = handoff ? handoff.handoffs : [] if @handoffs
+      result
+    end
+
+    def run_plan(user_message)
       planner = self.planner
       steps = planner.plan(@context.slice_for(planner.name, user_message))
       done = steps.each_with_object([]) do |step, results|
@@ -115,12 +137,13 @@ module Chorus
       { agent: planner.name, response: response, steps: done }
     end
 
-    # @return [Chorus::Agents::PlannerAgent] the planner #plan uses
-    def planner
-      @planner ||= Chorus::Agents::PlannerAgent.new(client: @client, agents: @agents.transform_values(&:description))
+    # Runs the block in a Chorus::Usage scope and adds it to the block's
+    # result as `usage:`.
+    def with_usage
+      result = nil
+      usage = Usage.collect { result = yield }
+      result.merge(usage: usage)
     end
-
-    private
 
     def answer(agent, agent_name, user_message, handoff)
       slice = slice_for(agent, agent_name, user_message)

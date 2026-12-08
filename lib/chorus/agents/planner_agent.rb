@@ -67,8 +67,8 @@ module Chorus
       #   `max_steps` steps
       # @raise [Chorus::PlanningError] if the answer isn't a plan Chorus can run
       def plan(slice)
-        answer = @client.chat(system_prompt: system_prompt, messages: slice,
-                              max_tokens: PLAN_MAX_TOKENS, output_schema: @output_schema)
+        answer = @client.chat(system_prompt: system_prompt, messages: slice, max_tokens: PLAN_MAX_TOKENS,
+                              output_schema: @output_schema, purpose: :plan, agent: name)
         steps_in(answer)
       end
 
@@ -93,7 +93,7 @@ module Chorus
       # @return [String]
       def answer(request, steps)
         content = "<request>\n#{request}\n</request>\n\n<steps>\n#{steps_text(steps)}\n</steps>"
-        @client.chat(system_prompt: ANSWER_PROMPT, messages: [{ role: "user", content: content }])
+        @client.chat(system_prompt: ANSWER_PROMPT, messages: [{ role: "user", content: content }], agent: name)
       end
 
       private

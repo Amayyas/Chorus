@@ -69,7 +69,7 @@ module Chorus
       parts = []
       parts << "<summary_so_far>\n#{summary}\n</summary_so_far>" if summary
       parts << "<new_exchanges>\n#{lines.join("\n\n")}\n</new_exchanges>"
-      write(SYSTEM_PROMPT, parts.join("\n\n"))
+      write(SYSTEM_PROMPT, parts.join("\n\n"), :summary)
     end
 
     # @param summaries [Array<String>] consecutive summaries, oldest first,
@@ -77,13 +77,14 @@ module Chorus
     # @return [String, nil] one summary of them all, or nil if the call
     #   failed
     def merge(summaries)
-      write(MERGE_PROMPT, summaries.map { |summary| "<summary>\n#{summary}\n</summary>" }.join("\n\n"))
+      write(MERGE_PROMPT, summaries.map { |summary| "<summary>\n#{summary}\n</summary>" }.join("\n\n"), :merge)
     end
 
     private
 
-    def write(system_prompt, content)
-      @client.chat(system_prompt: system_prompt, messages: [{ role: "user", content: content }], max_tokens: MAX_TOKENS)
+    def write(system_prompt, content, purpose)
+      @client.chat(system_prompt: system_prompt, messages: [{ role: "user", content: content }],
+                   max_tokens: MAX_TOKENS, purpose: purpose)
     rescue APIError, ResponseError => e
       @on_fallback&.call(e)
       nil

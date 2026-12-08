@@ -13,11 +13,12 @@ RSpec.describe Chorus::Client do
   before { allow(client.instance_variable_get(:@anthropic)).to receive(:sleep) }
 
   # A complete Messages API response body.
-  def message_body(content:, stop_reason: "end_turn", stop_details: nil)
+  def message_body(content:, stop_reason: "end_turn", stop_details: nil, usage: { input_tokens: 10, output_tokens: 5 },
+                   model: "claude-opus-5-5")
     {
-      id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-5",
+      id: "msg_1", type: "message", role: "assistant", model: model,
       content: content, stop_reason: stop_reason, stop_sequence: nil, stop_details: stop_details,
-      usage: { input_tokens: 10, output_tokens: 5 }
+      usage: usage
     }
   end
 
@@ -397,6 +398,101 @@ RSpec.describe Chorus::Client do
 
         expect(chat_with_handler).to eq("Searching. Asking. Done.")
       end
+    end
+  end
+
+  # ADR 0015.
+  describe "#chat usage" do
+    let(:calls) { [] }
+    let(:client) { described_class.new(api_key: "test-key", on_usage: ->(call) { calls << call }) }
+    let(:text) { [{ type: "text", text: "Hi" }] }
+
+    def call_with(**counts)
+      Chorus::Usage::Call.new(purpose: :agent, agent: nil, model: "claude-opus-5-5", input_tokens: 0, output_tokens: 0,
+                              cache_creation_input_tokens: 0, cache_read_input_tokens: 0,
+                              web_search_requests: 0, web_fetch_requests: 0, **counts)
+    end
+
+    it "reports the call's tokens to on_usage, with its purpose and agent" do
+      stub_content(text, usage: { input_tokens: 120, output_tokens: 30, cache_creation_input_tokens: 7,
+                                  cache_read_input_tokens: 90 })
+
+      client.chat(system_prompt: "You route.", messages: [{ role: "user", content: "Hi" }],
+                  purpose: :router, agent: :coder)
+
+      expect(calls).to eq([call_with(purpose: :router, agent: :coder, input_tokens: 120, output_tokens: 30,
+                                     cache_creation_input_tokens: 7, cache_read_input_tokens: 90)])
+    end
+
+    it "counts a call as an agent's, with no agent, by default" do
+      stub_content(text)
+      chat(on: client)
+
+      expect(calls).to eq([call_with(input_tokens: 10, output_tokens: 5)])
+    end
+
+    it "adds the call to the open Chorus::Usage scope" do
+      stub_content(text)
+
+      usage = Chorus::Usage.collect { chat(on: client) }
+
+      expect(usage.calls).to eq([call_with(input_tokens: 10, output_tokens: 5)])
+    end
+
+    it "adds up every request of a resumed turn, with its web searches" do
+      paused = { input_tokens: 100, output_tokens: 20,
+                 server_tool_use: { web_search_requests: 2, web_fetch_requests: 1 } }
+      done = { input_tokens: 150, output_tokens: 40,
+               server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 } }
+      stub_api(json_response(200, message_body(content: text, stop_reason: "pause_turn", usage: paused)),
+               json_response(200, message_body(content: text, usage: done)))
+
+      chat(on: client)
+
+      expect(calls).to eq([call_with(input_tokens: 250, output_tokens: 60, web_search_requests: 3,
+                                     web_fetch_requests: 1)])
+    end
+
+    it "counts each model of a fallback separately, from usage.iterations" do
+      iteration = { cache_creation: nil, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
+      usage = {
+        input_tokens: 999, output_tokens: 999, server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 },
+        iterations: [
+          iteration.merge(type: "message", model: "claude-opus-5-5", input_tokens: 40, output_tokens: 2),
+          iteration.merge(type: "compaction", input_tokens: 5, output_tokens: 1),
+          iteration.merge(type: "fallback_message", model: "claude-opus-4-8", input_tokens: 60, output_tokens: 25)
+        ]
+      }
+      stub_api(json_response(200, message_body(content: text, usage: usage, model: "claude-opus-4-8")))
+
+      chat(on: client)
+
+      expect(calls).to eq([call_with(input_tokens: 40, output_tokens: 2),
+                           call_with(model: "claude-opus-4-8", input_tokens: 65, output_tokens: 26,
+                                     web_search_requests: 1)])
+    end
+
+    it "reports a call that then raises, such as a refusal" do
+      stub_content(text, stop_reason: "refusal")
+
+      expect { chat(on: client) }.to raise_error(Chorus::RefusalError)
+      expect(calls).to eq([call_with(input_tokens: 10, output_tokens: 5)])
+    end
+
+    it "reports nothing for a request that failed" do
+      stub_api(error_response(400, "invalid_request_error"))
+
+      expect { chat(on: client) }.to raise_error(Chorus::APIError)
+      expect(calls).to be_empty
+    end
+
+    it "takes on_usage from Chorus.configure" do
+      Chorus.configure { |config| config.on_usage = ->(call) { calls << call } }
+      stub_content(text)
+
+      chat(on: described_class.new(api_key: "test-key"))
+
+      expect(calls.size).to eq(1)
     end
   end
 

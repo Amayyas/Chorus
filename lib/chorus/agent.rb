@@ -50,7 +50,7 @@ module Chorus
       all_tools = [*tools, *extra_tools]
       options[:tools] = all_tools unless all_tools.empty?
       options[:tool_handler] = tool_handler if tool_handler
-      @client.chat(system_prompt: system_prompt, messages: context_slice, **options)
+      @client.chat(system_prompt: system_prompt, messages: context_slice, agent: name, **options)
     end
   end
 end
