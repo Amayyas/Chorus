@@ -19,11 +19,12 @@ conversation that produced it is gone, and so a later change can say
 | [0008](0008-persist-conversations-through-a-store.md) | Persist conversations through a pluggable store, starting with JSON Lines files | Accepted |
 | [0009](0009-let-a-memory-agent-read-the-transcript.md) | Let a memory agent read a capped transcript of the whole conversation | Accepted |
 | [0010](0010-review-the-previous-answer-on-request.md) | Add a reviewer agent that critiques the previous answer on request | Accepted |
-| [0011](0011-split-a-request-into-a-plan-on-request.md) | Split a request into steps for several agents, when the caller asks for a plan | Accepted |
+| [0011](0011-split-a-request-into-a-plan-on-request.md) | Split a request into steps for several agents, when the caller asks for a plan | Superseded by [0016](0016-run-independent-plan-steps-in-parallel.md) |
 | [0012](0012-let-an-agent-consult-another-through-a-tool.md) | Let an agent consult another agent partway through its answer, through a tool, as an opt-in | Accepted |
 | [0013](0013-keep-a-running-summary-written-by-a-model.md) | Keep a running summary of the conversation, written by a small model, as an opt-in | Superseded by [0014](0014-summarize-long-conversations-in-layers.md) |
 | [0014](0014-summarize-long-conversations-in-layers.md) | Summarize long conversations in layers, saving finished summaries in the store | Accepted |
 | [0015](0015-report-the-tokens-each-message-used.md) | Report the tokens each message used, per call, through a per-message scope | Accepted |
+| [0016](0016-run-independent-plan-steps-in-parallel.md) | Run independent plan steps in parallel, each seeing only the steps it needs | Accepted |
 
 ## When to write one
 

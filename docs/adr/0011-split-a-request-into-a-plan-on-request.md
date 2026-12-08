@@ -1,6 +1,6 @@
 # 0011. Split a request into steps for several agents, when the caller asks for a plan
 
-- **Status:** Accepted
+- **Status:** Superseded by [0016](0016-run-independent-plan-steps-in-parallel.md)
 - **Date:** 2026-12-08
 - **Issues:** #12
 
