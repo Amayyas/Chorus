@@ -6,6 +6,9 @@
 #   POST /conversations                -> 201 {"id": "..."}
 #   POST /conversations/:id/messages   {"message": "..."}
 #                                      -> 200 {"agent": "coder", "response": "..."}
+#   POST /conversations/:id/messages/stream   {"message": "..."}
+#                                      -> 200 server-sent events: the answer
+#                                         as it's written, then the result
 #   GET  /conversations/:id            -> 200 {"messages": [...]}
 #
 # How the Chorus objects are used:
@@ -57,15 +60,31 @@ class ChorusChat < Sinatra::Base
     # Blocks this Puma thread until the model answers; other requests keep
     # being served on the other threads meanwhile.
     orchestrator.handle(message).to_json
-  rescue Chorus::ResponseError => e
-    # A refusal or a cut-off answer. Nothing was recorded, so the client can
-    # rephrase or simply retry.
-    fail_with 422, e.message, stop_reason: e.stop_reason
-  rescue Chorus::RateLimitError, Chorus::OverloadedError, Chorus::ConnectionError => e
-    # Still failing after the SDK's own retries; worth trying again later.
-    fail_with 503, e.message
-  rescue Chorus::APIError => e
-    fail_with 502, e.message
+  rescue Chorus::ResponseError, Chorus::APIError => e
+    code, body = failure(e)
+    halt code, body.to_json
+  end
+
+  # The same, streamed as server-sent events (ADR 0018): one event per
+  # Chorus event, named after its type ("text", "handoff"), with its fields
+  # as JSON; then "done" with the same result as /messages, or "error"
+  # with the error and the status /messages would have answered with. On
+  # "error", nothing was recorded: drop the text shown so far.
+  post "/conversations/:id/messages/stream" do
+    orchestrator = Chorus::Orchestrator.new(client: @client, conversation_id: conversation_id)
+    message = parse_message
+    content_type "text/event-stream"
+    headers "Cache-Control" => "no-cache", "X-Accel-Buffering" => "no"
+
+    # If the client goes away, the write raises, which fails the message:
+    # nothing is recorded.
+    stream do |out|
+      result = orchestrator.handle(message) { |event| out << server_event(event.type, event.to_h) }
+      out << server_event(:done, result)
+    rescue Chorus::ResponseError, Chorus::APIError => e
+      code, body = failure(e)
+      out << server_event(:error, body.merge(status: code))
+    end
   end
 
   helpers do
@@ -92,6 +111,25 @@ class ChorusChat < Sinatra::Base
 
     def fail_with(code, error, **details)
       halt code, { error: error, **details }.to_json
+    end
+
+    # @return [Array(Integer, Hash)] the status and JSON body for an error
+    #   from Chorus
+    def failure(error)
+      case error
+      when Chorus::ResponseError
+        # A refusal or a cut-off answer. Nothing was recorded, so the client
+        # can rephrase or simply retry.
+        [422, { error: error.message, stop_reason: error.stop_reason }]
+      when Chorus::RateLimitError, Chorus::OverloadedError, Chorus::ConnectionError
+        # Still failing after the SDK's own retries; worth trying again later.
+        [503, { error: error.message }]
+      else [502, { error: error.message }]
+      end
+    end
+
+    def server_event(name, data)
+      "event: #{name}\ndata: #{data.to_json}\n\n"
     end
   end
 end

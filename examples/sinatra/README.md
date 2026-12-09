@@ -34,7 +34,28 @@ curl -s -X POST localhost:4567/conversations/6f1c…/messages \
 
 # Read the whole conversation
 curl -s localhost:4567/conversations/6f1c…
+
+# Stream the answer as it's written, as server-sent events
+curl -sN -X POST localhost:4567/conversations/6f1c…/messages/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"message": "Explain how merge sort works"}'
+# event: text
+# data: {"text":"Merge sort splits"}
+#
+# event: text
+# data: {"text":" the list in two…"}
+# …
+# event: done
+# data: {"agent":"research","response":"Merge sort splits the list in two…","usage":{…}}
 ```
+
+The stream sends one event per Chorus event, named after its type (`text`,
+`handoff`), then `done` with the same JSON as `/messages`. If the answer
+fails partway through, it ends with `error` instead, as
+`{"error": "...", "status": 503}`, where `status` is what `/messages` would
+have answered with. Nothing was recorded then, so drop the text shown so
+far. A request that is wrong from the start (a 400) is answered as JSON,
+before any stream.
 
 Errors come back as JSON, as `{"error": "..."}`:
 
@@ -77,3 +98,7 @@ and "Saving conversations" in the main README.
 - A controller action does what the `/messages` route does: build
   `Chorus::Orchestrator.new(client: CHORUS_CLIENT, conversation_id: params[:id])`,
   call `handle`, and render the result or the error as JSON.
+- To stream, include `ActionController::Live` in the controller, set the
+  `Content-Type` to `text/event-stream`, and write each event to
+  `response.stream` from the block given to `handle`, closing the stream
+  in an `ensure`.

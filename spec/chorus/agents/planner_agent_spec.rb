@@ -183,5 +183,17 @@ RSpec.describe Chorus::Agents::PlannerAgent do
         agent: :planner
       )
     end
+
+    it "passes on_text on to the client, to stream the answer (ADR 0018)" do
+      on_text = ->(_text) {}
+      allow(client).to receive(:chat).and_return("Done")
+
+      planner.answer("Do it", [{ agent: :coder, task: "Do it", response: "ok" }], on_text: on_text)
+
+      expect(client).to have_received(:chat).with(
+        system_prompt: described_class::ANSWER_PROMPT, messages: [hash_including(role: "user")], agent: :planner,
+        on_text: on_text
+      )
+    end
   end
 end
