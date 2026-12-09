@@ -12,10 +12,18 @@ module Chorus
     #   handler was given: their results are sent back, at most
     #   MAX_TOOL_ROUNDS times (ADR 0012).
     #
-    # Each continuation sends the last response back unchanged as an
-    # assistant turn, plus the last container id received, as the API
-    # requires. One Completion per request; not shared across threads.
+    # Each continuation sends the last response back as an assistant turn,
+    # plus the last container id received, as the API requires. The content
+    # goes back unchanged, unless a refusal fallback happened partway through
+    # the response: see #echoed. One Completion per request; not shared
+    # across threads.
     class Completion
+      # Blocks a response may not send back from before its last `fallback`
+      # block, the point where another model took over (ADR 0018). A
+      # `server_tool_use` block is dropped there too, unless its result came
+      # back with it.
+      DROPPED_BEFORE_FALLBACK = %i[thinking redacted_thinking tool_use].freeze
+
       # @return [Array<BetaMessage>] every response received so far, oldest
       #   first, even if `run` then raised
       attr_reader :responses
@@ -74,7 +82,8 @@ module Chorus
         end
 
         @rounds[:tool_use] += 1
-        results = message.content.select { |block| block.type == :tool_use }.map { |call| tool_result(call) }
+        calls = echoed(message.content).select { |block| block.type == :tool_use }
+        results = calls.map { |call| tool_result(call) }
         params = continued(message)
         params.merge(messages: [*params[:messages], { role: "user", content: results }])
       end
@@ -87,11 +96,40 @@ module Chorus
 
       # A response may come without a container; the last id received stays.
       def continued(message)
-        params = @params.merge(messages: [*@params[:messages], { role: "assistant", content: message.content }])
+        params = @params.merge(messages: [*@params[:messages], { role: "assistant", content: echoed(message.content) }])
         params[:container] = message.container.id if message.container
         params
       end
 
+      # The content to send back. After a fallback partway through a
+      # streamed response, the declined model's thinking and unfinished tool
+      # calls can't be sent back; the `fallback` block itself stays where it
+      # was, since the API checks the blocks around it by its position.
+      def echoed(content)
+        boundary = content.rindex { |block| block.type == :fallback }
+        return content unless boundary
+
+        results = content.filter_map { |block| block.tool_use_id if block.respond_to?(:tool_use_id) }
+        content.reject.with_index { |block, index| index < boundary && dropped?(block, results) }
+      end
+
+      def dropped?(block, results)
+        DROPPED_BEFORE_FALLBACK.include?(block.type) ||
+          (block.type == :server_tool_use && !results.include?(block.id))
+      end
+
+      # Joins every `text` block of the response, in order, with no
+      # separator.
+      #
+      # A response can hold several text blocks: with citations enabled the
+      # answer is split at each cited span ("According to the document, " /
+      # "the grass is green" / " and " / ...), and server tools interleave
+      # text with tool-result blocks. The blocks carry their own whitespace,
+      # so plain concatenation is the documented way to rebuild the answer —
+      # taking only the first block would silently truncate it (#8). Non-text
+      # blocks (thinking, fallback markers, tool use/results) are skipped.
+      # After a fallback partway through a stream, the declined model's text
+      # stays: the fallback model continued from it (ADR 0018).
       def extract_text(message)
         message.content.select { |block| block.type == :text }.sum("", &:text)
       end

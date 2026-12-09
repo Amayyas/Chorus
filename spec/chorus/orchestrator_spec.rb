@@ -487,6 +487,142 @@ RSpec.describe Chorus::Orchestrator do
     end
   end
 
+  # ADR 0018. `stream` writes an answer in parts, passing each to on_text
+  # when it's given one, as the real client does.
+  shared_context "with a block for events" do
+    let(:events) { [] }
+
+    def text(value) = Chorus::Event::Text.new(text: value)
+
+    def stream(*parts, on_text:)
+      parts.each { |part| on_text&.call(part) }
+      parts.join
+    end
+  end
+
+  describe "#handle with a block" do
+    include_context "with a block for events"
+
+    let(:bug) { "There's a bug in my code" }
+
+    def history = orchestrator.context.full_history.map(&:content)
+
+    before do
+      allow(client).to receive(:chat) { |on_text: nil, **| stream("Check the ", "loop bound.", on_text: on_text) }
+    end
+
+    it "yields the answer's text as it's written, then returns and records the whole of it" do
+      result = orchestrator.handle(bug) { |event| events << event }
+
+      expect(events).to eq([text("Check the "), text("loop bound.")])
+      expect(events.map(&:type)).to eq(%i[text text])
+      expect(result).to match(agent: :coder, response: "Check the loop bound.", usage: an_instance_of(Chorus::Usage))
+      expect(history).to eq([bug, "Check the loop bound."])
+    end
+
+    it "asks the client for no stream without a block" do
+      orchestrator.handle(bug)
+
+      expect(client).to have_received(:chat).with(hash_excluding(:on_text))
+    end
+
+    it "records nothing when the answer fails after its first text" do
+      allow(client).to receive(:chat) do |on_text:, **|
+        on_text.call("Check the ")
+        raise Chorus::OverloadedError, "Overloaded"
+      end
+
+      expect { orchestrator.handle(bug) { |event| events << event } }.to raise_error(Chorus::OverloadedError)
+      expect(events).to eq([text("Check the ")])
+      expect(history).to be_empty
+    end
+
+    it "fails the message, recording nothing, when the block raises" do
+      disconnected = Class.new(StandardError)
+
+      expect { orchestrator.handle(bug) { raise disconnected } }.to raise_error(disconnected)
+      expect(history).to be_empty
+    end
+
+    it "yields a custom agent's whole answer as one event when its call takes no on_text" do
+      custom = Class.new { def call(_slice) = "All at once" }.new
+      orchestrator = described_class.new(client: client, router: instance_double(Chorus::Router, route: :custom),
+                                         agents: { custom: custom })
+
+      expect(orchestrator.handle("Hello") { |event| events << event }[:response]).to eq("All at once")
+      expect(events).to eq([text("All at once")])
+    end
+
+    it "yields a Handoff event as the agent consults another, whose own text isn't streamed" do
+      task = "Write a Ruby method luhn?(number)"
+      allow(client).to receive(:chat) do |on_text: nil, tool_handler: nil, **|
+        next stream("def luhn?(number) = ...", on_text: on_text) unless tool_handler
+
+        stream("Let me ask. ", on_text: on_text) + tool_handler.call("ask_agent", { agent: "coder", task: task }) +
+          stream(" Done.", on_text: on_text)
+      end
+      orchestrator = described_class.new(client: client, handoffs: true)
+
+      result = orchestrator.handle("What is the Luhn checksum?") { |event| events << event }
+
+      expect(events).to eq([text("Let me ask. "), Chorus::Event::Handoff.new(agent: :coder, task: task),
+                            text(" Done.")])
+      expect(events[1].type).to eq(:handoff)
+      expect(result[:response]).to eq("Let me ask. def luhn?(number) = ... Done.")
+    end
+  end
+
+  describe "#plan with a block" do
+    include_context "with a block for events"
+
+    let(:steps) { [{ agent: "research", task: "A", after: [] }, { agent: "coder", task: "B", after: [1] }] }
+
+    def step(number, agent, task, status) = Chorus::Event::Step.new(number:, agent:, task:, status:)
+
+    before do
+      allow(client).to receive(:chat) do |system_prompt:, on_text: nil, output_schema: nil, **|
+        if output_schema then { steps: steps }.to_json
+        elsif system_prompt == Chorus::Agents::PlannerAgent::ANSWER_PROMPT then stream("All ", "done.", on_text:)
+        else stream("step result", on_text: on_text)
+        end
+      end
+    end
+
+    it "yields each step as it starts and finishes, then streams only the planner's answer" do
+      result = orchestrator.plan("Explain it, then code it") { |event| events << event }
+
+      expect(events).to eq([step(1, :research, "A", :started), step(1, :research, "A", :finished),
+                            step(2, :coder, "B", :started), step(2, :coder, "B", :finished),
+                            text("All "), text("done.")])
+      expect(events.first.type).to eq(:step)
+      expect(result[:response]).to eq("All done.")
+    end
+
+    it "streams the step's answer for a one-step plan" do
+      steps.replace([{ agent: "coder", task: "B", after: [] }])
+
+      result = orchestrator.plan("Code it") { |event| events << event }
+
+      expect(events).to eq([step(1, :coder, "B", :started), text("step result"), step(1, :coder, "B", :finished)])
+      expect(result[:response]).to eq("step result")
+    end
+
+    it "never runs the block twice at once, though steps run in parallel" do
+      steps.replace(Array.new(4) { |index| { agent: "research", task: "T#{index}", after: [] } })
+      running = 0
+      most = 0
+
+      orchestrator.plan("Research four things") do
+        running += 1
+        most = [most, running].max
+        sleep 0.01
+        running -= 1
+      end
+
+      expect(most).to eq(1)
+    end
+  end
+
   # ADR 0015. The client double records one call per chat, as the real
   # client does, named after its purpose and agent.
   describe "usage" do

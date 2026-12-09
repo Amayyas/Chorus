@@ -2,6 +2,8 @@
 
 require_relative "context"
 require_relative "usage"
+require_relative "event_sink"
+require_relative "keywords"
 require_relative "router"
 require_relative "llm_router"
 require_relative "handoff"
@@ -73,13 +75,22 @@ module Chorus
     # Every API call made for the message (routing, a summary update, the
     # agent's answer, consultations) is counted in its `usage:` (ADR 0015).
     #
+    # With a block, the answer is streamed as it's written (ADR 0018): the
+    # block receives Chorus::Event::Text events, whose text joined in order
+    # is the `response`, and a Chorus::Event::Handoff as each consultation
+    # starts. Consulted agents' own text isn't streamed. If the message
+    # then fails, nothing is recorded: discard what was shown. An exception
+    # raised in the block fails the message the same way.
+    #
     # @param user_message [String] the incoming message to handle
+    # @yieldparam event [Chorus::Event::Text, Chorus::Event::Handoff] ignore
+    #   event types you don't know
     # @return [Hash] `{agent: Symbol, response: String, usage:
     #   Chorus::Usage}`; with handoffs on, also `handoffs: [{agent:, task:,
     #   response:}, ...]`
     # @raise [Chorus::APIError, Chorus::ResponseError] if an agent's call fails
-    def handle(user_message)
-      with_usage { handle_message(user_message) }
+    def handle(user_message, &block)
+      with_usage { handle_message(user_message, EventSink.new(block)) }
     end
 
     # Splits `user_message` into steps for several agents and answers it
@@ -99,14 +110,22 @@ module Chorus
     #
     # Every API call it makes is counted in its `usage:` (ADR 0015).
     #
+    # With a block, the answer is streamed as it's written (ADR 0018): the
+    # planner's answer, or the step's for a one-step plan, as
+    # Chorus::Event::Text events, plus a Chorus::Event::Step as each step
+    # starts and finishes. The block may be called from the steps' threads,
+    # but never twice at once. If the plan then fails, nothing is recorded.
+    #
     # @param user_message [String] the request to plan
+    # @yieldparam event [Chorus::Event::Text, Chorus::Event::Step] ignore
+    #   event types you don't know
     # @return [Hash] `{agent: :planner, response: String, steps: [{agent:,
     #   task:, after:, response:}, ...], usage: Chorus::Usage}`, the steps
     #   in plan order
     # @raise [Chorus::PlanningError] if the plan can't be run
     # @raise [Chorus::APIError, Chorus::ResponseError] if a call fails
-    def plan(user_message)
-      with_usage { run_plan(user_message) }
+    def plan(user_message, &block)
+      with_usage { run_plan(user_message, EventSink.new(block)) }
     end
 
     # @return [Chorus::Agents::PlannerAgent] the planner #plan uses
@@ -116,12 +135,12 @@ module Chorus
 
     private
 
-    def handle_message(user_message)
+    def handle_message(user_message, events)
       agent_name = route(user_message)
       agent = @agents.fetch(agent_name) { raise ArgumentError, "Unknown agent: #{agent_name}" }
-      handoff = handoff_for(agent, agent_name, user_message)
+      handoff = handoff_for(agent, agent_name, user_message, events)
 
-      response = answer(agent, agent_name, user_message, handoff)
+      response = answer(agent, agent_name, user_message, handoff, events)
 
       @context.record_turn(user_message: user_message, response: response, agent: agent_name)
 
@@ -130,10 +149,10 @@ module Chorus
       result
     end
 
-    def run_plan(user_message)
+    def run_plan(user_message, events)
       planner = self.planner
-      done = run_steps(planner, user_message, planner.plan(@context.slice_for(planner.name, user_message)))
-      response = done.one? ? done.first.fetch(:response) : planner.answer(user_message, done)
+      done = run_steps(planner, user_message, planner.plan(@context.slice_for(planner.name, user_message)), events)
+      response = done.one? ? done.first.fetch(:response) : events.answer(planner.method(:answer), user_message, done)
 
       @context.record_turn(user_message: user_message, response: response, agent: planner.name)
 
@@ -148,33 +167,39 @@ module Chorus
       result.merge(usage: usage)
     end
 
-    def answer(agent, agent_name, user_message, handoff)
+    def answer(agent, agent_name, user_message, handoff, events)
       slice = slice_for(agent, agent_name, user_message)
-      return agent.call(slice) unless handoff
+      return events.answer(agent.method(:call), slice) unless handoff
 
-      agent.call(slice, extra_tools: [handoff.tool], tool_handler: handoff)
+      events.answer(agent.method(:call), slice, extra_tools: [handoff.tool], tool_handler: handoff)
     end
 
     # nil unless handoffs are on, the agent's `call` can take a tool, and
     # there is another agent to consult
-    def handoff_for(agent, agent_name, user_message)
-      return unless @handoffs && accepts_keyword?(agent.method(:call), :tool_handler)
+    def handoff_for(agent, agent_name, user_message, events)
+      return unless @handoffs && Keywords.accepted?(agent.method(:call), :tool_handler)
 
       handoff = Chorus::Handoff.new(from: agent_name, agents: @agents, request: user_message,
-                                    slice_for: method(:slice_for))
+                                    slice_for: method(:slice_for), on_event: events)
       handoff if handoff.available?
     end
 
-    # Every step, with its `response`, in plan order.
-    def run_steps(planner, user_message, steps)
-      responses = StepRunner.new(steps).run { |step, earlier| run_step(planner, user_message, earlier, step) }
+    # Every step, with its `response`, in plan order. Only a one-step
+    # plan's step streams its text: its answer is the plan's.
+    def run_steps(planner, user_message, steps, events)
+      responses = StepRunner.new(steps).run do |step, earlier, number|
+        events.step(step, number, :started)
+        response = run_step(planner, user_message, earlier, step, events, stream: steps.one?)
+        events.step(step, number, :finished)
+        response
+      end
       steps.zip(responses).map { |step, response| step.merge(response: response) }
     end
 
-    def run_step(planner, user_message, earlier, step)
+    def run_step(planner, user_message, earlier, step, events, stream:) # rubocop:disable Metrics/ParameterLists
       agent = @agents.fetch(step.fetch(:agent))
       task = planner.step_task(user_message, earlier, step.fetch(:task))
-      agent.call(slice_for(agent, step.fetch(:agent), task))
+      events.answer(agent.method(:call), slice_for(agent, step.fetch(:agent), task), stream: stream)
     end
 
     # The agent builds its own view if it can (Agent#slice_from); a custom
@@ -194,17 +219,8 @@ module Chorus
       @router.route(user_message, previous_agent: @context.last_agent)
     end
 
-    KEYWORD_PARAMETER_TYPES = %i[key keyreq].freeze
-    private_constant :KEYWORD_PARAMETER_TYPES
-
     def takes_previous_agent?(router)
-      accepts_keyword?(router.method(:route), :previous_agent)
-    end
-
-    def accepts_keyword?(method, keyword)
-      method.parameters.any? do |type, name|
-        type == :keyrest || (name == keyword && KEYWORD_PARAMETER_TYPES.include?(type))
-      end
+      Keywords.accepted?(router.method(:route), :previous_agent)
     end
 
     def default_router

@@ -4,6 +4,8 @@
 # (WebMock), so they check the JSON the SDK actually sends and parses — the
 # HTTP contract from #9 — and the SDK's retry behaviour as Chorus sees it.
 RSpec.describe Chorus::Client do
+  include StreamHelpers
+
   subject(:client) { described_class.new(api_key: "test-key") }
 
   let(:api_url) { "https://api.anthropic.com/v1/messages" }
@@ -36,7 +38,7 @@ RSpec.describe Chorus::Client do
   end
 
   def stub_content(blocks, **)
-    stub_api(json_response(200, message_body(content: blocks, **)))
+    stub_api(stream_response(message_body(content: blocks, **)))
   end
 
   def chat(on: client)
@@ -100,7 +102,7 @@ RSpec.describe Chorus::Client do
     end
   end
 
-  describe "the request #chat sends" do
+  describe "#chat (the request it sends)" do
     before { stub_content([{ type: "text", text: "ok" }]) }
 
     it "uses Anthropic API version 2026-10-21 and opts into refusal fallbacks" do
@@ -113,13 +115,13 @@ RSpec.describe Chorus::Client do
       ).to have_been_made.once
     end
 
-    it "defaults to Claude Opus 5.5, medium effort, room for thinking, and fallbacks" do
+    it "defaults to Claude Opus 5.5, medium effort, room for thinking, fallbacks, and a stream" do
       chat
 
       expect(sent_body).to eq(
         "model" => "claude-opus-5-5", "max_tokens" => 16_000, "system" => "You are helpful.",
         "messages" => [{ "role" => "user", "content" => "Hi" }],
-        "output_config" => { "effort" => "medium" }, "fallbacks" => "default"
+        "output_config" => { "effort" => "medium" }, "fallbacks" => "default", "stream" => true
       )
     end
 
@@ -167,6 +169,94 @@ RSpec.describe Chorus::Client do
 
       expect(sent_body).not_to have_key("fallbacks")
       expect(a_request(:post, api_url).with { |request| request.headers.key?("Anthropic-Beta") }).not_to have_been_made
+    end
+  end
+
+  # ADR 0018.
+  describe "#chat streaming the answer" do
+    let(:fragments) { [] }
+
+    def chat_streaming
+      client.chat(system_prompt: "You are helpful.", messages: [{ role: "user", content: "Hi" }],
+                  on_text: ->(text) { fragments << text })
+    end
+
+    it "passes each fragment of text to on_text as it arrives, never the thinking" do
+      stub_content([{ type: "thinking", thinking: "Hmm.", signature: "sig" }, { type: "text", text: "Hello there!" }])
+
+      expect(chat_streaming).to eq("Hello there!")
+      expect(fragments).to eq(["Hello ", "there!"])
+    end
+
+    it "keeps the declined model's text after a fallback partway through, as it was streamed" do
+      stub_content(
+        [{ type: "text", text: "Sure, the first" },
+         { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" } },
+         { type: "text", text: " step is to plan." }]
+      )
+
+      expect(chat_streaming).to eq("Sure, the first step is to plan.")
+      expect(fragments.join).to eq("Sure, the first step is to plan.")
+    end
+
+    it "raises an error that arrives partway through, without retrying, after the text before it" do
+      stub_api(stream_response(message_body(content: [{ type: "text", text: "Half an ans" }]),
+                               error: { type: "overloaded_error", message: "Overloaded" }))
+
+      expect { chat_streaming }.to raise_error(Chorus::OverloadedError, /Overloaded/) { |error|
+        expect(error).to have_attributes(status: 200, error_type: "overloaded_error")
+      }
+      expect(fragments).to eq(["Half ", "an ans"])
+      expect(a_request(:post, api_url)).to have_been_made.once
+    end
+
+    it "raises a rate limit partway through as a RateLimitError, and any other error as an APIError" do
+      stub_api(stream_response(message_body(content: []), error: { type: "rate_limit_error", message: "Slow down" }),
+               stream_response(message_body(content: []), error: { type: "api_error", message: "Internal" }))
+
+      expect { chat_streaming }.to raise_error(Chorus::RateLimitError)
+      expect { chat_streaming }.to raise_error(Chorus::APIError, /Internal/) { |error|
+        expect(error.class).to eq(Chorus::APIError)
+      }
+    end
+
+    it "raises ConnectionError when the stream ends before the message does" do
+      cut = stream_response(message_body(content: [{ type: "text", text: "Half an ans" }]))
+      stub_api(cut.merge(body: cut[:body].sub(/event: message_delta.*/m, "")), cut.merge(body: ""))
+
+      ended = /ended before the message was complete/
+      2.times do
+        expect { chat_streaming }.to raise_error(Chorus::ConnectionError, ended) { |error|
+          expect(error.status).to eq(200)
+        }
+      end
+    end
+
+    it "lets an exception from on_text through unchanged, closing the stream, and doesn't retry" do
+      stub_content([{ type: "text", text: "Hello there!" }])
+      disconnected = Class.new(StandardError)
+      streams = []
+      messages = client.instance_variable_get(:@anthropic).beta.messages
+      allow(messages).to receive(:stream).and_wrap_original do |original, **params|
+        stream = original.call(**params)
+        allow(stream).to receive(:close).and_call_original
+        streams << stream
+        stream
+      end
+
+      expect do
+        client.chat(system_prompt: "You are helpful.", messages: [{ role: "user", content: "Hi" }],
+                    on_text: ->(_text) { raise disconnected })
+      end.to raise_error(disconnected)
+      expect(streams.first).to have_received(:close)
+      expect(a_request(:post, api_url)).to have_been_made.once
+    end
+
+    it "streams the same request without on_text" do
+      stub_content([{ type: "text", text: "Hello there!" }])
+
+      expect(chat).to eq("Hello there!")
+      expect(sent_body).to include("stream" => true)
     end
   end
 
@@ -222,7 +312,7 @@ RSpec.describe Chorus::Client do
     end
 
     def paused(text, container: "cntr_1")
-      json_response(200, message_body(
+      stream_response(message_body(
         content: [{ type: "text", text: text },
                   { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "ruby" } }],
         stop_reason: "pause_turn"
@@ -230,7 +320,7 @@ RSpec.describe Chorus::Client do
     end
 
     def finished(text, stop_reason: "end_turn")
-      json_response(200, message_body(content: [{ type: "text", text: text }], stop_reason: stop_reason))
+      stream_response(message_body(content: [{ type: "text", text: text }], stop_reason: stop_reason))
     end
 
     def sent_bodies
@@ -329,7 +419,7 @@ RSpec.describe Chorus::Client do
         blocks = agents.each_with_index.map do |agent, index|
           { type: "tool_use", id: "toolu_#{index + 1}", name: "ask_agent", input: { agent: agent } }
         end
-        json_response(200, message_body(content: [{ type: "text", text: text }, *blocks], stop_reason: "tool_use"))
+        stream_response(message_body(content: [{ type: "text", text: text }, *blocks], stop_reason: "tool_use"))
       end
 
       it "runs each tool call through the handler and joins the text of every round" do
@@ -398,6 +488,54 @@ RSpec.describe Chorus::Client do
 
         expect(chat_with_handler).to eq("Searching. Asking. Done.")
       end
+
+      it "streams the text of every round, across a resume and a tool round" do
+        stub_api(paused("Searching. "), tool_calls("Asking. "), finished("Done."))
+        fragments = []
+
+        client.chat(system_prompt: "Help.", messages: [{ role: "user", content: "Explain Luhn" }],
+                    tools: ask_agent, tool_handler: handler, on_text: ->(text) { fragments << text })
+
+        expect(fragments.join).to eq("Searching. Asking. Done.")
+      end
+
+      # ADR 0018: after a fallback partway through, what the declined model
+      # started can't be sent back, nor run.
+      context "when a fallback happened partway through the response" do
+        def search(id) = { type: "server_tool_use", id: id, name: "web_search", input: { query: "luhn" } }
+
+        before do
+          content = [
+            { type: "thinking", thinking: "Declined thought.", signature: "sig1" },
+            { type: "text", text: "Let me " },
+            { type: "tool_use", id: "toolu_0", name: "ask_agent", input: { agent: "web" } },
+            search("srvtoolu_1"),
+            search("srvtoolu_2"),
+            { type: "web_search_tool_result", tool_use_id: "srvtoolu_2", content: [] },
+            { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" } },
+            { type: "thinking", thinking: "New thought.", signature: "sig2" },
+            { type: "text", text: "ask. " },
+            { type: "tool_use", id: "toolu_1", name: "ask_agent", input: { agent: "coder" } }
+          ]
+          stub_api(stream_response(message_body(content: content, stop_reason: "tool_use")), finished("Done."))
+        end
+
+        it "runs only the tool calls made after the fallback" do
+          expect(chat_with_handler).to eq("Let me ask. Done.")
+          expect(calls).to eq([["ask_agent", { "agent" => "coder" }]])
+        end
+
+        it "drops the declined thinking, tool calls and unanswered searches, keeping the fallback block in place" do
+          chat_with_handler
+
+          echoed = sent_bodies.last["messages"][1]["content"]
+          expect(echoed.map { |block| block["type"] }).to eq(
+            %w[text server_tool_use web_search_tool_result fallback thinking text tool_use]
+          )
+          expect(echoed.values_at(1, 4, 6).map { |block| block["id"] || block["signature"] })
+            .to eq(%w[srvtoolu_2 sig2 toolu_1])
+        end
+      end
     end
   end
 
@@ -444,8 +582,8 @@ RSpec.describe Chorus::Client do
                  server_tool_use: { web_search_requests: 2, web_fetch_requests: 1 } }
       done = { input_tokens: 150, output_tokens: 40,
                server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 } }
-      stub_api(json_response(200, message_body(content: text, stop_reason: "pause_turn", usage: paused)),
-               json_response(200, message_body(content: text, usage: done)))
+      stub_api(stream_response(message_body(content: text, stop_reason: "pause_turn", usage: paused)),
+               stream_response(message_body(content: text, usage: done)))
 
       chat(on: client)
 
@@ -463,7 +601,7 @@ RSpec.describe Chorus::Client do
           iteration.merge(type: "fallback_message", model: "claude-opus-4-8", input_tokens: 60, output_tokens: 25)
         ]
       }
-      stub_api(json_response(200, message_body(content: text, usage: usage, model: "claude-opus-4-8")))
+      stub_api(stream_response(message_body(content: text, usage: usage, model: "claude-opus-4-8")))
 
       chat(on: client)
 
@@ -497,7 +635,7 @@ RSpec.describe Chorus::Client do
   end
 
   describe "#chat when the API call fails" do
-    let(:ok) { json_response(200, message_body(content: [{ type: "text", text: "Recovered" }])) }
+    let(:ok) { stream_response(message_body(content: [{ type: "text", text: "Recovered" }])) }
 
     it "retries an overloaded (529) response and returns the answer once it succeeds" do
       stub_api(error_response(529, "overloaded_error"), ok)
@@ -531,14 +669,17 @@ RSpec.describe Chorus::Client do
     it "raises ConnectionError when the connection keeps timing out" do
       stub_request(:post, api_url).to_timeout
 
-      expect { chat }.to raise_error(Chorus::ConnectionError) { |error| expect(error.status).to be_nil }
+      expect { chat }.to raise_error(Chorus::ConnectionError, /\AAnthropic API error \(no response\): /) { |error|
+        expect(error).to have_attributes(status: nil, error_type: nil)
+      }
       expect(a_request(:post, api_url)).to have_been_made.times(3)
     end
 
     it "fails at once on a 400, without retrying" do
       stub_api(error_response(400, "invalid_request_error"))
 
-      expect { chat }.to raise_error(Chorus::APIError, /invalid_request_error happened/) { |error|
+      message = /\AAnthropic API error \(400\): .*invalid_request_error happened/
+      expect { chat }.to raise_error(Chorus::APIError, message) { |error|
         expect(error).to have_attributes(class: Chorus::APIError, status: 400, error_type: "invalid_request_error")
       }
       expect(a_request(:post, api_url)).to have_been_made.once
@@ -551,6 +692,13 @@ RSpec.describe Chorus::Client do
         expect { chat }.to raise_error(Chorus::AuthenticationError) { |error| expect(error.status).to eq(status) }
         expect(a_request(:post, api_url)).to have_been_made.once
       end
+    end
+
+    it "leaves error_type nil when the error body names none" do
+      stub_api({ status: 500, body: "<html>Bad gateway</html>", headers: { "content-type" => "text/html" } })
+
+      expect { chat(on: described_class.new(api_key: "test-key", max_retries: 0)) }
+        .to raise_error(Chorus::APIError) { |error| expect(error).to have_attributes(status: 500, error_type: nil) }
     end
 
     it "does not retry when max_retries is 0" do

@@ -10,6 +10,10 @@ RSpec.describe Chorus::StepRunner do
       .to eq(["result of A", "result of B"])
   end
 
+  it "gives each step its own number, counted from 1" do
+    expect(run([step("A"), step("B"), step("C", [1, 2])]) { |_, _, number| number }).to eq([1, 2, 3])
+  end
+
   it "returns nothing for no steps" do
     expect(run([]) { raise "not called" }).to eq([])
   end

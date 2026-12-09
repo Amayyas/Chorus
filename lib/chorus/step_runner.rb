@@ -22,6 +22,7 @@ module Chorus
     # @yieldparam step [Hash] the step to run
     # @yieldparam earlier [Array<Hash>] the steps it lists in `after`, each
     #   with its `number` (counted from 1) and `response`
+    # @yieldparam number [Integer] the step's own number, counted from 1
     # @yieldreturn [String] the step's result
     # @return [Array<String>] every step's result, in plan order
     # @raise the first error a step raised
@@ -71,7 +72,7 @@ module Chorus
         @steps.fetch(number - 1).merge(number: number, response: @results.fetch(number - 1))
       end
       Thread.new do
-        @finished << [index, yield(step, earlier), nil]
+        @finished << [index, yield(step, earlier, index + 1), nil]
       rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised in the calling thread
         @finished << [index, nil, e]
       end

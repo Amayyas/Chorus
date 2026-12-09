@@ -44,12 +44,15 @@ module Chorus
     #   on top of the agent's own `tools` (e.g. `ask_agent`, ADR 0012)
     # @param tool_handler [#call, nil] runs those client tools; see
     #   Chorus::Client#chat
+    # @param on_text [#call, nil] receives the answer's text as it's written
+    #   (ADR 0018); see Chorus::Client#chat
     # @return [String] the agent's response text
-    def call(context_slice, extra_tools: [], tool_handler: nil)
+    def call(context_slice, extra_tools: [], tool_handler: nil, on_text: nil)
       options = {}
       all_tools = [*tools, *extra_tools]
       options[:tools] = all_tools unless all_tools.empty?
       options[:tool_handler] = tool_handler if tool_handler
+      options[:on_text] = on_text if on_text
       @client.chat(system_prompt: system_prompt, messages: context_slice, agent: name, **options)
     end
   end

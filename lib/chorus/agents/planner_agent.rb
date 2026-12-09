@@ -95,11 +95,15 @@ module Chorus
       #
       # @param request [String] the user's request
       # @param steps [Array<Hash>] every step, `{agent:, task:, response:}`
+      # @param on_text [#call, nil] receives the answer's text as it's
+      #   written (ADR 0018)
       # @return [String]
-      def answer(request, steps)
+      def answer(request, steps, on_text: nil)
         numbered = steps.each_with_index.map { |step, index| step.merge(number: index + 1) }
         content = "<request>\n#{request}\n</request>\n\n<steps>\n#{steps_text(numbered)}\n</steps>"
-        @client.chat(system_prompt: ANSWER_PROMPT, messages: [{ role: "user", content: content }], agent: name)
+        options = on_text ? { on_text: on_text } : {}
+        @client.chat(system_prompt: ANSWER_PROMPT, messages: [{ role: "user", content: content }], agent: name,
+                     **options)
       end
 
       private

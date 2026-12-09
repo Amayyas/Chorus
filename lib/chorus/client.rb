@@ -4,6 +4,7 @@ require "anthropic"
 require_relative "errors"
 require_relative "usage"
 require_relative "client/completion"
+require_relative "client/error_translation"
 
 module Chorus
   # Thin wrapper around Anthropic's official Ruby SDK (see ADR 0004). This is
@@ -15,13 +16,14 @@ module Chorus
   # Chorus::ResponseError, and SDK exceptions are translated into
   # Chorus::APIError and its subclasses. Retries, backoff, timeouts and the
   # API version come from the SDK.
+  #
+  # Every request is streamed (ADR 0018), whether or not the caller asks for
+  # the text as it's written, so a long answer never hits an HTTP timeout.
   class Client
     DEFAULT_MODEL = "claude-opus-5-5"
 
     # Claude Opus 5.5 always thinks before answering, and thinking counts
-    # toward max_tokens, so this leaves room for both. Much higher than this
-    # needs streaming (the SDK refuses non-streaming calls it expects to
-    # exceed 10 minutes).
+    # toward max_tokens, so this leaves room for both.
     DEFAULT_MAX_TOKENS = 16_000
 
     # How much the model thinks (output_config.effort). Sent explicitly so a
@@ -55,16 +57,6 @@ module Chorus
     # Stop reasons that mean the answer was cut off rather than finished.
     # "pause_turn" only counts once MAX_RESUMES resumes have been used up.
     TRUNCATION_STOP_REASONS = %i[max_tokens model_context_window_exceeded pause_turn].freeze
-
-    # SDK exception => Chorus error class, checked in order (first match wins).
-    # Anything else becomes a plain Chorus::APIError.
-    ERROR_CLASSES = {
-      Anthropic::Errors::APIConnectionError => ConnectionError,
-      Anthropic::Errors::AuthenticationError => AuthenticationError,
-      Anthropic::Errors::PermissionDeniedError => AuthenticationError,
-      Anthropic::Errors::RateLimitError => RateLimitError,
-      Anthropic::Errors::OverloadedError => OverloadedError
-    }.freeze
 
     # Every argument defaults to the matching `Chorus.configuration` setting
     # (see Chorus.configure), read when the client is created.
@@ -124,20 +116,26 @@ module Chorus
     # @param purpose [Symbol] what the call is for, as its usage reports it
     #   (ADR 0015): :agent, :plan, :router, :summary or :merge
     # @param agent [Symbol, nil] the agent making the call, if any
+    # @param on_text [#call, nil] receives each fragment of the answer's
+    #   text (a String) as it's written, across every round (ADR 0018).
+    #   Joined in order, the fragments equal the returned text. Thinking is
+    #   never passed on.
     # @return [String] the text of Claude's response, across every round.
     #   What it used goes to the open Chorus::Usage scope and to `on_usage`,
     #   whether or not it raises.
-    # @raise [Chorus::APIError] if the call fails (after the SDK's retries)
+    # @raise [Chorus::APIError] if the call fails (after the SDK's retries),
+    #   including partway through a stream, which is never retried
     # @raise [Chorus::RefusalError] if the model declined the request
     # @raise [Chorus::TruncatedResponseError] if the answer was cut off, or
     #   still calling tools after MAX_TOOL_ROUNDS rounds
     #
     # All optional keywords past the first two; see #initialize.
     def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS, output_schema: nil, tools: nil, # rubocop:disable Metrics/ParameterLists
-             tool_handler: nil, purpose: :agent, agent: nil)
+             tool_handler: nil, purpose: :agent, agent: nil, on_text: nil)
       params = request_params(system_prompt, messages, max_tokens, output_schema)
       params[:tools] = tools if tools
-      completion = Completion.new(params, tool_handler: tool_handler, create_message: method(:create_message))
+      create_message = ->(request) { create_message(request, on_text) }
+      completion = Completion.new(params, tool_handler: tool_handler, create_message: create_message)
       begin
         message, text = completion.run
         check_stop_reason(message, text)
@@ -156,10 +154,26 @@ module Chorus
       end
     end
 
-    def create_message(params)
-      @anthropic.beta.messages.create(**params)
+    # Streams one request and returns the whole message, as `create` would.
+    # The SDK retries only until the stream opens; an error partway through
+    # is raised. A stream that ends before the message does (no stop
+    # reason) is a dropped connection, not a short answer. The stream is
+    # closed however it ends, so an exception from `on_text` doesn't leave
+    # the connection open.
+    def create_message(params, on_text)
+      stream = @anthropic.beta.messages.stream(**params)
+      stream.each { |event| on_text.call(event.text) if event.type == :text } if on_text
+      finished(stream.accumulated_message, stream.status)
     rescue Anthropic::Errors::APIError => e
-      raise translate_error(e)
+      raise ErrorTranslation.call(e)
+    ensure
+      stream&.close
+    end
+
+    def finished(message, status)
+      return message if message&.stop_reason
+
+      raise ConnectionError.new("The stream ended before the message was complete", status: status)
     end
 
     def request_params(system_prompt, messages, max_tokens, output_schema)
@@ -194,25 +208,6 @@ module Chorus
       when *TRUNCATION_STOP_REASONS
         raise TruncatedResponseError.new(stop_reason: stop_reason.to_s, partial_text: text)
       end
-    end
-
-    # Joins every `text` block of the response, in order, with no separator.
-    #
-    # A response can hold several text blocks: with citations enabled the
-    # answer is split at each cited span ("According to the document, " /
-    # "the grass is green" / " and " / ...), and server tools interleave text
-    # with tool-result blocks. The blocks carry their own whitespace, so
-    # plain concatenation is the documented way to rebuild the answer —
-    # taking only the first block would silently truncate it (#8). Non-text
-    # blocks (thinking, fallback markers, tool use/results) are skipped.
-
-    # Maps an SDK exception onto Chorus's error classes, so callers only ever
-    # rescue Chorus::APIError (the SDK exception stays reachable as `#cause`).
-    def translate_error(error)
-      error_class = ERROR_CLASSES.find { |sdk_class, _| error.is_a?(sdk_class) }&.last || APIError
-      error_type = error.respond_to?(:type) ? error.type&.to_s : nil
-      error_class.new("Anthropic API error (#{error.status || 'no response'}): #{error.message}",
-                      status: error.status, error_type: error_type)
     end
 
     def validate_effort(effort)

@@ -172,6 +172,8 @@ RSpec.describe Chorus::LLMRouter do
   # The real Client and SDK against stubbed HTTP: checks the request that
   # actually goes over the wire.
   describe "the HTTP request" do
+    include StreamHelpers
+
     let(:api_url) { "https://api.anthropic.com/v1/messages" }
     let(:expected_output_config) do
       {
@@ -192,11 +194,10 @@ RSpec.describe Chorus::LLMRouter do
     before do
       Chorus.configure { |config| config.api_key = "test-key" }
       stub_request(:post, api_url).to_return(
-        status: 200, headers: { "content-type" => "application/json" },
-        body: JSON.generate(
-          id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-5-5",
-          content: [{ type: "text", text: '{"agent":"coder"}' }],
-          stop_reason: "end_turn", stop_sequence: nil, usage: { input_tokens: 120, output_tokens: 8 }
+        stream_response(
+          { id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-5-5",
+            content: [{ type: "text", text: '{"agent":"coder"}' }],
+            stop_reason: "end_turn", stop_sequence: nil, usage: { input_tokens: 120, output_tokens: 8 } }
         )
       )
     end

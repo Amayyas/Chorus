@@ -32,3 +32,6 @@ matcher:
     - Chorus::Usage
     - Chorus::Usage::Call
     - Chorus::StepRunner
+    - Chorus::EventSink
+    - Chorus::Keywords
+    - Chorus::Client::ErrorTranslation

@@ -58,6 +58,20 @@ RSpec.describe Chorus::Handoff do
   end
 
   describe "#call" do
+    it "passes a Handoff event to on_event before the agent answers (ADR 0018)" do
+      events = []
+      allow(client).to receive(:chat) do
+        events << :answered
+        "def luhn?(n) = ..."
+      end
+      handoff = described_class.new(from: :research, agents: agents, request: "Explain Luhn", slice_for: slice_for,
+                                    on_event: ->(event) { events << event })
+
+      handoff.call("ask_agent", { agent: "coder", task: "Write luhn?" })
+
+      expect(events).to eq([Chorus::Event::Handoff.new(agent: :coder, task: "Write luhn?"), :answered])
+    end
+
     it "has the named agent answer the task, from its view of the request and the task" do
       expect(handoff.call("ask_agent", { agent: "coder", task: "Write luhn?" })).to eq("def luhn?(n) = ...")
 

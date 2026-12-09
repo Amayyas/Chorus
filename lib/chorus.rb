@@ -2,6 +2,7 @@
 
 require_relative "chorus/version"
 require_relative "chorus/usage"
+require_relative "chorus/event"
 require_relative "chorus/client"
 require_relative "chorus/configuration"
 require_relative "chorus/agent"

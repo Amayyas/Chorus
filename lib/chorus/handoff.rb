@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "errors"
+require_relative "event"
 
 module Chorus
   # One turn's handoffs (ADR 0012): the `ask_agent` tool offered to the agent
@@ -27,10 +28,13 @@ module Chorus
     # @param request [String] the user's message
     # @param slice_for [#call] builds an agent's view for a task:
     #   `(agent, agent_name, task) -> Array<Hash>`
-    def initialize(from:, agents:, request:, slice_for:)
+    # @param on_event [#call, nil] receives a Chorus::Event::Handoff as each
+    #   consultation starts (ADR 0018)
+    def initialize(from:, agents:, request:, slice_for:, on_event: nil)
       @others = agents.except(from)
       @request = request
       @slice_for = slice_for
+      @on_event = on_event
       @handoffs = []
     end
 
@@ -72,6 +76,7 @@ module Chorus
 
       agent_name, task = agent_and_task(input)
       agent = @others.fetch(agent_name)
+      @on_event&.call(Event::Handoff.new(agent: agent_name, task: task))
       response = agent.call(@slice_for.call(agent, agent_name, handed_task(task)))
       @handoffs << { agent: agent_name, task: task, response: response }
       response

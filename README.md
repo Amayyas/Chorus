@@ -573,6 +573,53 @@ accepts `previous_agent:`, it receives the agent that answered the last
 turn. [ADR 0006](docs/adr/0006-route-with-a-small-model-as-an-opt-in.md)
 explains the design.
 
+### Streaming the answer
+
+Pass a block to `handle` or `plan` to get the answer as it's written,
+instead of waiting for the whole of it. The return value is unchanged:
+
+```ruby
+result = orchestrator.handle("Explain the Luhn checksum") do |event|
+  case event
+  in Chorus::Event::Text[text:] then print text
+  in Chorus::Event::Handoff[agent:] then puts "\n(asking #{agent}...)"
+  else # a type added in a later version
+  end
+end
+result[:response] # => the whole answer, as with no block
+```
+
+- **Events:** each one is a `Data` object answering `type`:
+  - `Chorus::Event::Text` (`:text`, `text`): the next fragment of the
+    answer. Joined in order, the fragments are exactly `result[:response]`.
+  - `Chorus::Event::Handoff` (`:handoff`, `agent`, `task`): with
+    [handoffs](#letting-agents-consult-each-other) on, the agent is
+    consulting another. Its own text carries on once that agent answers.
+  - `Chorus::Event::Step` (`:step`, `number`, `agent`, `task`, `status`):
+    in `plan`, a step has `:started` or `:finished`.
+
+  Ignore types you don't know: later versions may add some.
+- **What's streamed** is only the answer: the answering agent's text in
+  `handle`, and the planner's answer in `plan` (or the step's, for a
+  one-step plan). Routing, summaries, consulted agents and the steps of a
+  longer plan aren't streamed, and neither is the model's thinking.
+- **If the message fails partway through,** `handle` raises as usual and
+  nothing is recorded: discard the text you've shown. Chorus doesn't retry
+  a stream that has started, so no text is ever sent twice. Raising in the
+  block, for example when your client has disconnected, fails the message
+  the same way.
+- **Threads:** with `plan`, step events come from the steps' threads, but
+  the block is never called twice at once.
+- **Refusal fallbacks:** when a model declines partway through and another
+  model takes over, the answer keeps what the first one wrote, and the
+  second carries on from it.
+
+`Chorus::Client` streams every request, with or without a block, so long
+answers don't hit HTTP timeouts. The
+[Sinatra example](examples/sinatra/) streams answers as server-sent events.
+[ADR 0018](docs/adr/0018-stream-answers-through-a-block-of-events.md)
+explains the design.
+
 ### Counting tokens
 
 One message can take several API calls: the agent's own, and with the
@@ -629,7 +676,10 @@ the design.
   `#status` (`nil` if there was no response) and `#error_type`. Subclasses
   for the cases you may want to handle separately:
   `Chorus::AuthenticationError` (401/403), `Chorus::RateLimitError` (429),
-  `Chorus::OverloadedError` (529) and `Chorus::ConnectionError`.
+  `Chorus::OverloadedError` (529) and `Chorus::ConnectionError`. An
+  overloaded or rate-limit error that arrives partway through an answer
+  raises the same classes, with a `#status` of 200, and a stream that
+  stops before the answer ends raises `Chorus::ConnectionError`.
 
 The first two share the base class `Chorus::ResponseError`, which exposes
 `#stop_reason` and `#partial_text` (whatever text came back, which is not a
@@ -717,7 +767,8 @@ and at the end the totals of every call, per model.
 
 [`examples/sinatra/`](examples/sinatra/) is a small JSON chat API on
 Sinatra and Puma: one shared `Client`, one `Orchestrator` per conversation,
-and API errors mapped to HTTP statuses. Its README shows how to run it, and
+API errors mapped to HTTP statuses, and answers streamed as server-sent
+events. Its README shows how to run it, and
 how the same pieces fit into a Rails app.
 
 ## Architecture
@@ -794,7 +845,8 @@ the reviewer reads the previous answer in full (ADR 0010).
 lib/chorus/
 ├── client.rb              # sole point of contact with the Anthropic API (official `anthropic` gem)
 ├── client/
-│   └── completion.rb       # runs one request until the turn ends (pause_turn, client tools)
+│   ├── completion.rb       # runs one request until the turn ends (pause_turn, client tools)
+│   └── error_translation.rb # maps the SDK's exceptions onto Chorus's error classes
 ├── errors.rb              # Chorus's error classes (API failures, refusals, cut-off answers)
 ├── agent.rb                # base class: factors out the call to Client
 ├── agents/
@@ -819,6 +871,9 @@ lib/chorus/
 ├── llm_router.rb           # opt-in router: asks a small model which agent
 ├── handoff.rb              # opt-in ask_agent tool: one agent consults another mid-answer
 ├── step_runner.rb          # runs a plan's steps, each as soon as the steps it needs are done
+├── event.rb                # what handle and plan yield while streaming: Text, Handoff, Step
+├── event_sink.rb           # passes one message's events to the caller's block
+├── keywords.rb             # whether a custom agent or router takes a given keyword
 └── orchestrator.rb         # entry point: handle(user_message), plan(user_message)
 ```
 
