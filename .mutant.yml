@@ -3,6 +3,8 @@ includes:
 
 requires:
   - chorus
+  # Not loaded by `require "chorus"` (ADR 0017).
+  - chorus/stores/active_record_store
 
 integration:
   name: rspec
@@ -19,6 +21,7 @@ matcher:
     - Chorus::Client
     - Chorus::LLMRouter
     - Chorus::Stores::FileStore
+    - Chorus::Stores::ActiveRecordStore
     - Chorus::Agents::PlannerAgent
     - Chorus::Agents::PlannerAgent::PlanReader
     - Chorus::Client::Completion

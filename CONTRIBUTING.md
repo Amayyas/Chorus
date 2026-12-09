@@ -38,7 +38,7 @@ bundle exec mutant run --usage opensource
 Runs [mutant](https://github.com/mbj/mutant) against the classes with real
 conditional logic (`Chorus::Router`, `Chorus::Context`, `Chorus::Orchestrator`,
 `Chorus::Client`, `Chorus::Client::Completion`, `Chorus::LLMRouter`,
-`Chorus::Stores::FileStore`, `Chorus::Agents::PlannerAgent`,
+`Chorus::Stores::FileStore`, `Chorus::Stores::ActiveRecordStore`, `Chorus::Agents::PlannerAgent`,
 `Chorus::Handoff`, `Chorus::LayeredSummary`, `Chorus::Summarizer`,
 `Chorus::Transcript`, `Chorus::Usage`, `Chorus::StepRunner` — see `.mutant.yml`) to check whether the specs would actually catch a
 regression, not just that they pass. Free for public open-source use, but

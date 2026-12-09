@@ -186,7 +186,7 @@ orchestrator.handle("Now add tests for it") # sees the first exchange
 - **If saving fails** (a full disk, say), `handle` raises and nothing is
   recorded, as for any other failed turn.
 - **Any object with `load(id)` and `append(id, messages)` can be a store**,
-  e.g. one backed by your database. `append` must save all the messages
+  e.g. one backed by Redis. `append` must save all the messages
   it's given, or none of them. With
   [summaries](#summarizing-with-a-model) on, a store can also keep them by
   adding `load_summaries(id)` and `append_summary(id, summary)`; `FileStore`
@@ -197,6 +197,70 @@ the model stays bounded, but loading reads the whole file, so long-running
 apps may want to `delete` old conversations.
 [ADR 0008](docs/adr/0008-persist-conversations-through-a-store.md) explains
 the design.
+
+#### In a database
+
+For an app on more than one machine, `ActiveRecordStore` saves
+conversations in your database through ActiveRecord 7.1 or later. Your app
+brings ActiveRecord: Chorus doesn't depend on it, and doesn't load this
+store unless you ask for it:
+
+```ruby
+require "chorus/stores/active_record_store"
+
+Chorus.configure do |config|
+  config.store = Chorus::Stores::ActiveRecordStore.new
+end
+```
+
+It needs two tables. Create them with a migration, using your app's
+version in `Migration[...]`:
+
+```ruby
+class CreateChorusTables < ActiveRecord::Migration[8.1]
+  def change
+    create_table :chorus_exchanges do |t|
+      t.string :conversation_id, limit: 255, null: false
+      t.text :messages, null: false
+      t.datetime :created_at, null: false
+      t.index %i[conversation_id id]
+    end
+
+    create_table :chorus_summaries do |t|
+      t.string :conversation_id, limit: 255, null: false
+      t.text :summary, null: false
+      t.datetime :created_at, null: false
+      t.index %i[conversation_id id]
+    end
+  end
+end
+```
+
+Without migrations, `Chorus::Stores::ActiveRecordStore.create_tables`
+creates the same tables if they're missing.
+
+- **One row per exchange:** each exchange is one row of `chorus_exchanges`,
+  its messages stored as JSON text, so it's saved whole or not at all, and
+  writers on any number of machines never interleave one. Summaries are
+  rows of `chorus_summaries`. The same tables work on PostgreSQL, MySQL
+  and SQLite.
+- **Ids** are any String of 1–255 characters.
+- **Another database:** pass the abstract class that connects to it, as in
+  `ActiveRecordStore.new(base: ChatRecord)`, where `ChatRecord` calls
+  `connects_to`. Pass the same `base:` to `create_tables`.
+- **Connections:** each call checks a connection out of the pool and gives
+  it back, unless the thread already holds one, so the threads a
+  [plan](#splitting-a-request-across-agents) starts don't keep any.
+- **Transactions:** if `handle` runs inside one of your transactions, the
+  exchange is saved in it, and a rollback removes it from the database
+  but not from the orchestrator's memory. Call `handle` outside
+  transactions.
+- **Old conversations:** `delete(id)` removes a conversation and its
+  summaries, in one transaction. Use `created_at` to find the
+  conversations nobody has written to for a while.
+
+[ADR 0017](docs/adr/0017-save-conversations-in-a-database-through-activerecord.md)
+explains the design.
 
 ### Summarizing with a model
 
@@ -618,7 +682,9 @@ bundle exec rubocop     # lint only
 bundle exec rake        # both (Rakefile default task)
 ```
 
-No test makes a network call — `Chorus::Client` is always mocked.
+No test makes a network call — `Chorus::Client` is always mocked. The
+`ActiveRecordStore` specs run against a SQLite file in a temporary
+directory, through the development-only `activerecord` and `sqlite3` gems.
 
 ## Running the demo
 
@@ -745,6 +811,7 @@ lib/chorus/
 ├── layered_summary.rb      # opt-in: blocks of 10 exchanges, merged 5 at a time
 ├── stores/
 │   ├── file_store.rb       # saves conversations (and their summaries) as JSON Lines files
+│   ├── active_record_store.rb # opt-in: saves them in a database through ActiveRecord
 │   └── message_format.rb   # how messages are written to and read from a store
 ├── router.rb               # default router: keyword matching, no API call
 ├── llm_router.rb           # opt-in router: asks a small model which agent
