@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/Amayyas/Chorus/compare/v0.19.0...v0.20.0) (2026-12-09)
+
+
+### Features
+
+* stream answers as they're written ([a62ff1a](https://github.com/Amayyas/Chorus/commit/a62ff1af01d010f96f9d3342edc530e4a7ca9e98)), closes [#101](https://github.com/Amayyas/Chorus/issues/101)
+
 ## [0.19.0](https://github.com/Amayyas/Chorus/compare/v0.18.0...v0.19.0) (2026-12-09)
 
 
