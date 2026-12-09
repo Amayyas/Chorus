@@ -69,9 +69,11 @@ and "Saving conversations" in the main README.
 
 - `Chorus.configure`, including `config.store`, goes in
   `config/initializers/chorus.rb`, along with the shared client (e.g.
-  `CHORUS_CLIENT = Chorus::Client.new`). Point the `FileStore` at a
-  directory every app server can reach, such as `Rails.root.join("storage",
-  "conversations")`.
+  `CHORUS_CLIENT = Chorus::Client.new`). On more than one app server, use
+  `Chorus::Stores::ActiveRecordStore`, which saves conversations in your
+  database (see "In a database" in the main README for its migration). On
+  one server, a `FileStore` in `Rails.root.join("storage", "conversations")`
+  also works.
 - A controller action does what the `/messages` route does: build
   `Chorus::Orchestrator.new(client: CHORUS_CLIENT, conversation_id: params[:id])`,
   call `handle`, and render the result or the error as JSON.
