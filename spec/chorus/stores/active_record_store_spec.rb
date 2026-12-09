@@ -5,7 +5,10 @@ require "rbconfig"
 require "tmpdir"
 require "chorus/stores/active_record_store"
 
-# Runs against a SQLite file per example (ADR 0017).
+# Runs against a SQLite file per example (ADR 0017), or against the
+# database CHORUS_TEST_DATABASE_URL names, as CI does for PostgreSQL and
+# MySQL (#114). Not DATABASE_URL: ActiveRecord reads that one itself, into
+# every connection, the SQLite ones included.
 RSpec.describe Chorus::Stores::ActiveRecordStore do
   include StoreSpecHelpers
 
@@ -13,18 +16,23 @@ RSpec.describe Chorus::Stores::ActiveRecordStore do
 
   let(:tmpdir) { Dir.mktmpdir("chorus-active-record-store") }
 
-  def connect(base, name)
+  def connect_sqlite(base, name)
     base.establish_connection(adapter: "sqlite3", database: File.join(tmpdir, "#{name}.sqlite3"), pool: 10,
                               timeout: 5000)
   end
+
+  def with_connection(&) = ActiveRecord::Base.connection_pool.with_connection(&)
+
+  # nil when unset or empty, for SQLite
+  def database_url = ENV.fetch("CHORUS_TEST_DATABASE_URL", "").then { |url| url unless url.empty? }
 
   def rows(table, base: ActiveRecord::Base)
     base.connection_pool.with_connection { |connection| connection.select_all("SELECT * FROM #{table}").to_a }
   end
 
-  # Each table's columns and indexes, as SQLite reports them.
+  # Each table's columns and indexes, as the database reports them.
   def schema
-    ActiveRecord::Base.connection_pool.with_connection do |connection|
+    with_connection do |connection|
       %w[chorus_exchanges chorus_summaries].to_h do |table|
         columns = connection.columns(table).map { |column| [column.name, column.sql_type, column.null] }
         indexes = connection.indexes(table).map { |index| [index.name, index.columns, index.unique] }
@@ -33,9 +41,20 @@ RSpec.describe Chorus::Stores::ActiveRecordStore do
     end
   end
 
+  # A database server outlives the example: put back a table an example
+  # dropped, and empty both. Truncated rather than deleted, so PostgreSQL
+  # stores new rows in the order they're inserted, as the #load spec needs,
+  # rather than in the gaps deleted rows left.
   before do
-    connect(ActiveRecord::Base, "chorus")
+    if database_url
+      ActiveRecord::Base.establish_connection(database_url)
+    else
+      connect_sqlite(ActiveRecord::Base, "chorus")
+    end
     described_class.create_tables
+    with_connection do |connection|
+      %w[chorus_exchanges chorus_summaries].each { |table| connection.truncate(table) }
+    end
   end
 
   after do
@@ -55,7 +74,7 @@ RSpec.describe Chorus::Stores::ActiveRecordStore do
 
       saved = rows("chorus_exchanges")
       expect(saved.size).to eq(1)
-      expect(saved.first).to include("conversation_id" => "abc", "created_at" => a_kind_of(String))
+      expect(saved.first).to include("conversation_id" => "abc", "created_at" => be_present)
       expect(JSON.parse(saved.first["messages"]).map { |message| message["content"] }).to eq(%w[Question Answer])
     end
 
@@ -66,6 +85,29 @@ RSpec.describe Chorus::Stores::ActiveRecordStore do
       end
 
       expect(store.load("abc")).to eq([])
+    end
+  end
+
+  describe "#load" do
+    # Rows are stored 2 then 1. SQLite and MySQL read them through an index
+    # in id order whatever the query says, but PostgreSQL can read them in
+    # storage order: it's made to here, since which way it picks depends
+    # on its statistics. load reuses the connection this thread holds.
+    it "returns exchanges in id order, whatever order they were stored in" do
+      loaded = with_connection do |connection|
+        [2, 1].each do |id|
+          messages = connection.quote(JSON.generate([message("Exchange #{id}")]))
+          connection.execute("INSERT INTO chorus_exchanges (id, conversation_id, messages, created_at) " \
+                             "VALUES (#{id}, 'abc', #{messages}, CURRENT_TIMESTAMP)")
+        end
+        postgresql = connection.adapter_name == "PostgreSQL"
+        connection.execute("SET enable_indexscan = off; SET enable_bitmapscan = off") if postgresql
+        store.load("abc")
+      ensure
+        connection.execute("RESET ALL") if postgresql
+      end
+
+      expect(loaded.map { |saved| saved["content"] }).to eq(["Exchange 1", "Exchange 2"])
     end
   end
 
@@ -101,7 +143,8 @@ RSpec.describe Chorus::Stores::ActiveRecordStore do
 
     it "uses the connection a thread already holds, and leaves it held" do
       held = Thread.new do
-        ActiveRecord::Base.connection_pool.lease_connection
+        pool = ActiveRecord::Base.connection_pool
+        pool.respond_to?(:lease_connection) ? pool.lease_connection : pool.connection # 7.1 has no lease_connection
         store.load("abc")
         ActiveRecord::Base.connection_pool.active_connection?.present?
       ensure
@@ -119,7 +162,7 @@ RSpec.describe Chorus::Stores::ActiveRecordStore do
 
     it "removes nothing when it can't remove everything" do
       store.append("abc", [message("Hello")])
-      ActiveRecord::Base.connection_pool.with_connection { |connection| connection.drop_table(:chorus_summaries) }
+      with_connection { |connection| connection.drop_table(:chorus_summaries) }
 
       expect { store.delete("abc") }.to raise_error(ActiveRecord::StatementInvalid)
       expect(store.load("abc").size).to eq(1)
@@ -148,7 +191,7 @@ RSpec.describe Chorus::Stores::ActiveRecordStore do
   describe "base:" do
     it "keeps the tables in the database of the abstract class it's given" do
       secondary = stub_const("ChorusSecondaryRecord", Class.new(ActiveRecord::Base) { self.abstract_class = true })
-      connect(secondary, "secondary")
+      connect_sqlite(secondary, "secondary")
       described_class.create_tables(base: secondary)
 
       described_class.new(base: secondary).append("abc", [message("Elsewhere")])
@@ -187,12 +230,14 @@ RSpec.describe Chorus::Stores::ActiveRecordStore do
 
     it "creates the same tables as the README's migration" do
       created = schema
-      ActiveRecord::Base.connection_pool.with_connection do |connection|
+      with_connection do |connection|
         %i[chorus_exchanges chorus_summaries].each { |table| connection.drop_table(table) }
       end
 
       readme = File.read(File.expand_path("../../../README.md", __dir__))
+      # The README tells apps to use their own version in Migration[...].
       migration = readme[/^```ruby\n(class CreateChorusTables.*?)^```/m, 1]
+                  .sub(/Migration\[[\d.]+\]/, "Migration[#{ActiveRecord::Migration.current_version}]")
       line = readme.lines.index { |text| text.start_with?("class CreateChorusTables") } + 1
       holder = Module.new
       holder.module_eval(migration, "README.md", line)
