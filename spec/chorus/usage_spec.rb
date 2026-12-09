@@ -112,6 +112,15 @@ RSpec.describe Chorus::Usage do
     it "follows the JSON generator's formatting when it's nested in a result" do
       expect(JSON.pretty_generate({ usage: usage })).to include(%(\n    "input_tokens": 1800,\n))
     end
+
+    it "gives its plain values to ActiveSupport's JSON encoding, as Rails' render json: uses" do
+      require "active_support"
+      require "active_support/json"
+
+      expect(usage.as_json).to eq(usage.to_h)
+      expect(JSON.parse({ usage: usage }.to_json)["usage"]).to eq(JSON.parse(usage.to_h.to_json))
+      expect(JSON.parse(opus.to_json)).to include("purpose" => "agent", "input_tokens" => 1000)
+    end
   end
 
   it "doesn't let a caller change its calls" do

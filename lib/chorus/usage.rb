@@ -74,6 +74,10 @@ module Chorus
       end
 
       private_class_method :tally, :parts_of, :add_server_tools, :model_of
+
+      # @return [Hash] `to_h`, which ActiveSupport's JSON encoding uses
+      #   rather than this object's (empty) instance variables
+      def as_json(*) = to_h
     end
 
     # Runs the block in a new scope.
@@ -151,6 +155,11 @@ module Chorus
     def to_json(*)
       to_h.to_json(*)
     end
+
+    # @return [Hash] `to_h`, which ActiveSupport's JSON encoding (as in
+    #   Rails' `render json:`) uses rather than this object's instance
+    #   variables
+    def as_json(*) = to_h
 
     private
 
