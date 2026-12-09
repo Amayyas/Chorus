@@ -128,6 +128,15 @@ useful in tests. The settings:
 - `effort` (default `"medium"`): how much the model thinks before
   answering, one of `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`.
   Use `nil` for a model that doesn't accept it.
+- `max_tokens` (default `64_000`): the most tokens an agent's answer may
+  use, its thinking included. It's a ceiling, not a target: an answer that
+  fits costs the same whatever the ceiling, and only an answer that would
+  have been cut off can cost more. Routing, summaries and the plan's list
+  of steps keep their own small limits. Lower it to cap what one runaway
+  answer can cost, at the risk of `Chorus::TruncatedResponseError`, or
+  for a model with a lower output limit. `16_000` was the default before
+  0.21.0. [ADR 0019](docs/adr/0019-give-agent-answers-a-64k-token-ceiling.md)
+  explains the choice.
 - `fallbacks` (default `true`) lets the API re-run a request that a safety
   classifier declined on another recommended model, in the same call. The
   answer may then come from that model. Use `false` to always get the
@@ -671,7 +680,7 @@ the design.
 - `Chorus::RefusalError`: the model declined the request (`#category` and
   `#explanation` come from the API and may be `nil`).
 - `Chorus::TruncatedResponseError`: the answer was cut off at `max_tokens`
-  or by the context window.
+  (see `config.max_tokens`) or by the context window.
 - `Chorus::APIError`: the call failed, after any retries. It exposes
   `#status` (`nil` if there was no response) and `#error_type`. Subclasses
   for the cases you may want to handle separately:

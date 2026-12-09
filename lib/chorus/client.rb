@@ -22,9 +22,13 @@ module Chorus
   class Client
     DEFAULT_MODEL = "claude-opus-5-5"
 
-    # Claude Opus 5.5 always thinks before answering, and thinking counts
-    # toward max_tokens, so this leaves room for both.
-    DEFAULT_MAX_TOKENS = 16_000
+    # The most tokens an answer may use, thinking included (ADR 0019): a
+    # ceiling, not a target. Claude Opus 5.5 always thinks, and thinking
+    # counts toward max_tokens, so this leaves room for both. 64,000 is also
+    # Claude Haiku 4.5's own limit; every other current model allows 128,000.
+    # Calls with short output by design (the router, summaries, the plan's
+    # JSON) pass their own, smaller max_tokens.
+    DEFAULT_MAX_TOKENS = 64_000
 
     # How much the model thinks (output_config.effort). Sent explicitly so a
     # change in the API's own default can't silently change Chorus.
@@ -72,26 +76,32 @@ module Chorus
     #   another model (see FALLBACK_BETA). The answer can then come from that
     #   model, billed at its rates. Set false to always get the configured
     #   model, or for a model with no server-side fallback.
+    # @param max_tokens [Integer] the most tokens an answer may use,
+    #   thinking included, for `chat` calls that don't pass their own
+    #   (ADR 0019). The API rejects a value above the model's limit.
     # @param max_retries [Integer] retries after a retryable failure; 0 to
     #   fail on the first error.
     # @param timeout [Numeric] seconds to wait for each attempt.
     # @param on_usage [#call, nil] receives each Chorus::Usage::Call as a
     #   `chat` call ends, even one that then raises (ADR 0015)
     # @raise [Chorus::MissingAPIKeyError] if no credentials can be found
-    # @raise [ArgumentError] if effort is not nil or one of EFFORT_LEVELS
+    # @raise [ArgumentError] if effort is not nil or one of EFFORT_LEVELS,
+    #   or max_tokens is not a positive Integer
     #
     # All optional keywords with defaults, mirroring the SDK client's own
     # options; grouping them into a config object would only add ceremony.
     # rubocop:disable-next Metrics/ParameterLists
     def initialize(api_key: Chorus.configuration.api_key, model: Chorus.configuration.model,
                    effort: Chorus.configuration.effort, fallbacks: Chorus.configuration.fallbacks,
-                   max_retries: Chorus.configuration.max_retries, timeout: Chorus.configuration.timeout,
-                   on_usage: Chorus.configuration.on_usage)
+                   max_tokens: Chorus.configuration.max_tokens, max_retries: Chorus.configuration.max_retries,
+                   timeout: Chorus.configuration.timeout, on_usage: Chorus.configuration.on_usage)
       validate_effort(effort)
+      validate_max_tokens(max_tokens)
       raise MissingAPIKeyError unless credentials_available?(api_key)
 
       @model = model
       @effort = effort
+      @max_tokens = max_tokens
       @fallbacks = fallbacks
       @on_usage = on_usage
       @anthropic = Anthropic::Client.new(api_key: api_key, max_retries: max_retries, timeout: timeout)
@@ -101,7 +111,8 @@ module Chorus
     #
     # @param system_prompt [String] the system prompt describing the agent's role.
     # @param messages [Array<Hash>] conversation turns, each `{role:, content:}`.
-    # @param max_tokens [Integer] maximum tokens to generate.
+    # @param max_tokens [Integer, nil] the most tokens this answer may use,
+    #   thinking included; nil for the client's own (see #initialize).
     # @param output_schema [Hash, nil] a JSON schema the answer must follow
     #   (structured outputs, `output_config.format`). The answer is then a
     #   JSON document as a String, guaranteed to parse and match the schema.
@@ -130,9 +141,9 @@ module Chorus
     #   still calling tools after MAX_TOOL_ROUNDS rounds
     #
     # All optional keywords past the first two; see #initialize.
-    def chat(system_prompt:, messages:, max_tokens: DEFAULT_MAX_TOKENS, output_schema: nil, tools: nil, # rubocop:disable Metrics/ParameterLists
+    def chat(system_prompt:, messages:, max_tokens: nil, output_schema: nil, tools: nil, # rubocop:disable Metrics/ParameterLists
              tool_handler: nil, purpose: :agent, agent: nil, on_text: nil)
-      params = request_params(system_prompt, messages, max_tokens, output_schema)
+      params = request_params(system_prompt, messages, max_tokens || @max_tokens, output_schema)
       params[:tools] = tools if tools
       create_message = ->(request) { create_message(request, on_text) }
       completion = Completion.new(params, tool_handler: tool_handler, create_message: create_message)
@@ -208,6 +219,12 @@ module Chorus
       when *TRUNCATION_STOP_REASONS
         raise TruncatedResponseError.new(stop_reason: stop_reason.to_s, partial_text: text)
       end
+    end
+
+    def validate_max_tokens(max_tokens)
+      return if max_tokens.is_a?(Integer) && max_tokens.positive?
+
+      raise ArgumentError, "max_tokens must be a positive Integer, got #{max_tokens.inspect}"
     end
 
     def validate_effort(effort)

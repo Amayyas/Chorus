@@ -26,6 +26,10 @@ module Chorus
     # @return [Boolean] whether a declined request may be re-run on another model
     attr_accessor :fallbacks
 
+    # @return [Integer] the most tokens an agent's answer may use, thinking
+    #   included (ADR 0019)
+    attr_accessor :max_tokens
+
     # @return [Integer] retries after a retryable failure
     attr_accessor :max_retries
 
@@ -67,6 +71,7 @@ module Chorus
       @model = Client::DEFAULT_MODEL
       @effort = Client::DEFAULT_EFFORT
       @fallbacks = true
+      @max_tokens = Client::DEFAULT_MAX_TOKENS
       @max_retries = Client::DEFAULT_MAX_RETRIES
       @timeout = Client::DEFAULT_TIMEOUT
       @max_own_turns = Context::DEFAULT_MAX_OWN_TURNS
