@@ -685,6 +685,8 @@ bundle exec rake        # both (Rakefile default task)
 No test makes a network call — `Chorus::Client` is always mocked. The
 `ActiveRecordStore` specs run against a SQLite file in a temporary
 directory, through the development-only `activerecord` and `sqlite3` gems.
+CI also runs them on PostgreSQL, MySQL and ActiveRecord 7.1; see
+[CONTRIBUTING](CONTRIBUTING.md) to do the same locally.
 
 ## Running the demo
 

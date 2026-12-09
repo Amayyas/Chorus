@@ -73,3 +73,59 @@ jobs:
           bundler-cache: true
       - name: Build gem
         run: gem build chorus-llm.gemspec
+
+  # The ActiveRecordStore specs, and the rest of the suite, on the databases
+  # and ActiveRecord versions the main matrix doesn't use (#114). Not a
+  # required check on main yet.
+  store-databases:
+    name: Store on ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PostgreSQL
+            database_url: postgres://postgres:postgres@127.0.0.1:5432/chorus_test?pool=10
+            active_record: "8.1"
+          - name: MySQL
+            database_url: trilogy://root:root@127.0.0.1:3306/chorus_test?pool=10
+            active_record: "8.1"
+          - name: SQLite with ActiveRecord 7.1
+            database_url: ""
+            active_record: "7.1"
+    # Every leg starts both servers: services can't vary by matrix leg.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: chorus_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: chorus_test
+        ports: ["3306:3306"]
+        # Over TCP, so it answers only once the real server is up, not the
+        # one MySQL runs while it sets itself up.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s --health-timeout 5s --health-retries 24
+    env:
+      ACTIVE_RECORD_VERSION: ${{ matrix.active_record }}
+      BUNDLE_WITH: databases
+      CHORUS_TEST_DATABASE_URL: ${{ matrix.database_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Run test suite
+        run: bundle exec rspec

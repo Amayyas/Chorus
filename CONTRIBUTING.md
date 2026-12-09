@@ -29,6 +29,32 @@ bundle exec rake        # both (Rakefile default task)
 All three run in CI on every pull request — a green PR locally should stay
 green there.
 
+### The database store on PostgreSQL, MySQL or ActiveRecord 7.1
+
+The `ActiveRecordStore` specs use a SQLite file by default. CI also runs the
+suite against PostgreSQL and MySQL, and on ActiveRecord 7.1, the oldest
+version the store supports. To do the same locally, install the drivers
+once, start a server, and name it in `CHORUS_TEST_DATABASE_URL`:
+
+```bash
+bundle config set --local with databases   # adds pg and trilogy
+docker run -d --name chorus-test-pg -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=chorus_test -p 127.0.0.1:5432:5432 postgres:17
+CHORUS_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/chorus_test?pool=10" bundle exec rspec
+```
+
+For MySQL, start `mysql:8.4` with `MYSQL_ROOT_PASSWORD=root` and
+`MYSQL_DATABASE=chorus_test`, and use
+`trilogy://root:root@127.0.0.1:3306/chorus_test?pool=10`.
+
+- **Use a database only for tests:** the specs empty and drop the
+  `chorus_exchanges` and `chorus_summaries` tables in it.
+- **Not `DATABASE_URL`:** ActiveRecord reads that variable itself, into
+  every connection, the specs' SQLite ones included.
+- **ActiveRecord 7.1:** run `ACTIVE_RECORD_VERSION=7.1 bundle install`,
+  then `ACTIVE_RECORD_VERSION=7.1 bundle exec rspec`. Run `bundle install`
+  again without it to go back to the latest version.
+
 ### Mutation testing (optional, informational)
 
 ```bash
