@@ -119,16 +119,25 @@ RSpec.describe Chorus::Client do
       chat
 
       expect(sent_body).to eq(
-        "model" => "claude-opus-5-5", "max_tokens" => 16_000, "system" => "You are helpful.",
+        "model" => "claude-opus-5-5", "max_tokens" => 64_000, "system" => "You are helpful.",
         "messages" => [{ "role" => "user", "content" => "Hi" }],
         "output_config" => { "effort" => "medium" }, "fallbacks" => "default", "stream" => true
       )
     end
 
-    it "uses the model and effort passed to Client.new" do
-      chat(on: described_class.new(api_key: "test-key", model: "claude-sonnet-5-5", effort: "high"))
+    it "uses the model, effort and max_tokens passed to Client.new" do
+      chat(on: described_class.new(api_key: "test-key", model: "claude-sonnet-5-5", effort: "high",
+                                   max_tokens: 16_000))
 
-      expect(sent_body).to include("model" => "claude-sonnet-5-5", "output_config" => { "effort" => "high" })
+      expect(sent_body).to include("model" => "claude-sonnet-5-5", "output_config" => { "effort" => "high" },
+                                   "max_tokens" => 16_000)
+    end
+
+    it "lets a max_tokens passed to #chat win over the client's" do
+      described_class.new(api_key: "test-key", max_tokens: 16_000)
+                     .chat(system_prompt: "Route.", messages: [{ role: "user", content: "Hi" }], max_tokens: 1024)
+
+      expect(sent_body["max_tokens"]).to eq(1024)
     end
 
     it "leaves effort out of the request when it is nil" do
@@ -717,16 +726,18 @@ RSpec.describe Chorus::Client do
         config.model = "claude-sonnet-5-5"
         config.effort = "high"
         config.fallbacks = false
+        config.max_tokens = 32_000
         config.max_retries = 4
         config.timeout = 120
       end
       stub_content([{ type: "text", text: "ok" }])
     end
 
-    it "sends the configured model, effort and fallbacks setting" do
+    it "sends the configured model, effort, max_tokens and fallbacks setting" do
       chat(on: described_class.new)
 
-      expect(sent_body).to include("model" => "claude-sonnet-5-5", "output_config" => { "effort" => "high" })
+      expect(sent_body).to include("model" => "claude-sonnet-5-5", "output_config" => { "effort" => "high" },
+                                   "max_tokens" => 32_000)
       expect(sent_body).not_to have_key("fallbacks")
     end
 
@@ -781,6 +792,14 @@ RSpec.describe Chorus::Client do
       expect { described_class.new(api_key: "test-key", effort: "extreme") }.to raise_error(
         ArgumentError, "effort must be one of low, medium, high, xhigh, max or nil, got \"extreme\""
       )
+    end
+
+    [0, -1, 1.5, "64000", nil].each do |bad|
+      it "rejects a max_tokens of #{bad.inspect}" do
+        expect { described_class.new(api_key: "test-key", max_tokens: bad) }.to raise_error(
+          ArgumentError, "max_tokens must be a positive Integer, got #{bad.inspect}"
+        )
+      end
     end
 
     it "rejects an empty API key" do
