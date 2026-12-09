@@ -56,13 +56,30 @@ RSpec.describe Chorus::Orchestrator do
     )
   end
 
-  it "gives a custom agent object without slice_from the usual slice" do
-    custom = Class.new { def call(slice) = "Saw #{slice.size} message(s)" }.new
+  it "gives a custom agent object without slice_from the usual slice, ending with the message" do
+    custom = Class.new { def call(slice) = "Saw #{slice.size} message(s), the last: #{slice.last[:content]}" }.new
     router = instance_double(Chorus::Router, route: :custom)
     orchestrator = described_class.new(client: client, router: router, agents: { custom: custom })
 
-    expect(orchestrator.handle("Hello")[:response]).to eq("Saw 1 message(s)")
-    expect(orchestrator.handle("Hello again")[:response]).to eq("Saw 3 message(s)")
+    expect(orchestrator.handle("Hello")[:response]).to eq("Saw 1 message(s), the last: Hello")
+    expect(orchestrator.handle("Hello again")[:response]).to eq("Saw 3 message(s), the last: Hello again")
+  end
+
+  it "routes a request for prose to the writer agent, which uses the orchestrator's client" do
+    result = orchestrator.handle("Draft an email to the team about the release")
+
+    expect(result).to match(agent: :writer, response: "mocked response", usage: an_instance_of(Chorus::Usage))
+    expect(client).to have_received(:chat).with(hash_including(system_prompt: Chorus::Agents::WriterAgent::SYSTEM_PROMPT))
+  end
+
+  it "keeps the conversation in the context it was given" do
+    context = Chorus::Context.new
+    orchestrator = described_class.new(client: client, context: context)
+
+    orchestrator.handle("There's a bug in my code")
+
+    expect(orchestrator.context).to be(context)
+    expect(context.full_history.map(&:content)).to eq(["There's a bug in my code", "mocked response"])
   end
 
   it "routes a research task to the research agent and returns its response" do
