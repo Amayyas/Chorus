@@ -25,6 +25,7 @@ conversation that produced it is gone, and so a later change can say
 | [0014](0014-summarize-long-conversations-in-layers.md) | Summarize long conversations in layers, saving finished summaries in the store | Accepted |
 | [0015](0015-report-the-tokens-each-message-used.md) | Report the tokens each message used, per call, through a per-message scope | Accepted |
 | [0016](0016-run-independent-plan-steps-in-parallel.md) | Run independent plan steps in parallel, each seeing only the steps it needs | Accepted |
+| [0017](0017-save-conversations-in-a-database-through-activerecord.md) | Save conversations in a database through ActiveRecord, one row per exchange | Accepted |
 
 ## When to write one
 
