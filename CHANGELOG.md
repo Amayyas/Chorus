@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/Amayyas/Chorus/compare/v0.18.0...v0.19.0) (2026-12-09)
+
+
+### Features
+
+* save conversations in a database through ActiveRecord ([d7d6c8a](https://github.com/Amayyas/Chorus/commit/d7d6c8a3495365d946da4d0fdba4c527c22b4152)), closes [#103](https://github.com/Amayyas/Chorus/issues/103)
+
+
+### Bug Fixes
+
+* serialize usage as its totals when ActiveSupport is loaded ([338d927](https://github.com/Amayyas/Chorus/commit/338d92712a27c65a0a613f385fce4b385be816e9))
+
 ## [0.18.0](https://github.com/Amayyas/Chorus/compare/v0.17.0...v0.18.0) (2026-12-08)
 
 
