@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/Amayyas/Chorus/compare/v0.20.0...v0.21.0) (2026-12-09)
+
+
+### Features
+
+* give agent answers a 64,000-token ceiling, as a setting ([033bdf6](https://github.com/Amayyas/Chorus/commit/033bdf63a37aeeee84768ed01abd993f0948d945)), closes [#121](https://github.com/Amayyas/Chorus/issues/121)
+
 ## [0.20.0](https://github.com/Amayyas/Chorus/compare/v0.19.0...v0.20.0) (2026-12-09)
 
 
