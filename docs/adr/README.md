@@ -27,6 +27,7 @@ conversation that produced it is gone, and so a later change can say
 | [0016](0016-run-independent-plan-steps-in-parallel.md) | Run independent plan steps in parallel, each seeing only the steps it needs | Accepted |
 | [0017](0017-save-conversations-in-a-database-through-activerecord.md) | Save conversations in a database through ActiveRecord, one row per exchange | Accepted |
 | [0018](0018-stream-answers-through-a-block-of-events.md) | Stream answers as they're written, through a block that receives events | Accepted |
+| [0019](0019-give-agent-answers-a-64k-token-ceiling.md) | Give agent answers a 64,000-token ceiling, as a setting | Accepted |
 
 ## When to write one
 
