@@ -79,8 +79,9 @@ Messages load in the order they were saved.
   the pool.
 - **Creating the tables:**
   - The README shows a migration to copy into the app.
-  - `ActiveRecordStore.create_tables(connection)` creates the same tables,
-    unless they exist, for apps without migrations and for the specs.
+  - `ActiveRecordStore.create_tables(base: ActiveRecord::Base)` creates the
+    same tables in `base`'s database, unless they exist, for apps without
+    migrations and for the specs.
   - A spec runs the README's migration and checks that it creates the
     same columns and indexes as `create_tables`.
   - A later change to the tables comes with a new migration in the README
@@ -136,7 +137,7 @@ Messages load in the order they were saved.
   database it already has, with its backups and tooling.
 - **New public API:**
   - `Chorus::Stores::ActiveRecordStore` with `base:`;
-  - `ActiveRecordStore.create_tables`;
+  - `ActiveRecordStore.create_tables` with `base:`;
   - the two tables. Apps create them with their own migrations, so
     changing the tables means a new migration for every app.
 - **Development:** working on Chorus now needs `activerecord` and
