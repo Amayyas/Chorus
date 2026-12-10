@@ -11,8 +11,7 @@ module Chorus
       # @param on_text [#call, nil]
       # @param on_search [#call, nil]
       # @return [Proc, nil] called with each event of the stream; nil when
-      #   neither callback is given, so the stream needn't be read event by
-      #   event
+      #   neither callback is given
       def self.for(on_text:, on_search:)
         return unless on_text || on_search
 

@@ -694,6 +694,85 @@ RSpec.describe Chorus::Client do
       expect(calls).to be_empty
     end
 
+    # ADR 0021. message_start reports the input and a first output count;
+    # message_delta, at the end, the final counts.
+    context "when a stream fails partway through" do
+      def start_usage
+        { input_tokens: 120, output_tokens: 1, cache_creation_input_tokens: 7, cache_read_input_tokens: 90 }
+      end
+
+      def final_usage
+        start_usage.merge(output_tokens: 30, server_tool_use: { web_search_requests: 1, web_fetch_requests: 0 })
+      end
+
+      def started
+        call_with(input_tokens: 120, output_tokens: 1, cache_creation_input_tokens: 7, cache_read_input_tokens: 90,
+                  partial: true)
+      end
+
+      def failing(error: nil)
+        stream_response(message_body(content: text, usage: final_usage), error: error, start_usage: start_usage)
+      end
+
+      def overloaded = { type: "overloaded_error", message: "Overloaded" }
+
+      it "reports what the stream reported before an error event, marked partial" do
+        stub_api(failing(error: overloaded))
+
+        expect { chat(on: client) }.to raise_error(Chorus::OverloadedError)
+        expect(calls).to eq([started])
+      end
+
+      it "takes the final counts of a message_delta that came before the failure" do
+        response = failing
+        error = "event: error\ndata: #{JSON.generate(type: 'error', error: overloaded)}\n\n"
+        stub_api(response.merge(body: response[:body].sub("event: message_stop", "#{error}event: message_stop")))
+
+        expect { chat(on: client) }.to raise_error(Chorus::OverloadedError)
+        expect(calls).to eq([started.with(output_tokens: 30, web_search_requests: 1)])
+      end
+
+      it "reports a stream that ends before the message does" do
+        response = failing
+        stub_api(response.merge(body: response[:body].sub(/event: message_delta.*/m, "")))
+
+        expect { chat(on: client) }.to raise_error(Chorus::ConnectionError)
+        expect(calls).to eq([started])
+      end
+
+      it "reports a stream ended by an exception from the caller's code" do
+        stub_api(failing)
+        disconnected = Class.new(StandardError)
+
+        expect do
+          client.chat(system_prompt: "Hi.", messages: [{ role: "user", content: "Hi" }],
+                      on_text: ->(_text) { raise disconnected })
+        end.to raise_error(disconnected)
+        expect(calls).to eq([started])
+      end
+
+      it "adds it to the call's earlier responses, for the same model" do
+        stub_api(stream_response(message_body(content: text, stop_reason: "pause_turn",
+                                              usage: { input_tokens: 100, output_tokens: 20 })),
+                 failing(error: overloaded))
+
+        expect { chat(on: client) }.to raise_error(Chorus::OverloadedError)
+        expect(calls).to eq([started.with(input_tokens: 220, output_tokens: 21)])
+      end
+
+      it "counts it in the open Chorus::Usage scope" do
+        stub_api(failing(error: overloaded))
+
+        usage = Chorus::Usage.collect do
+          chat(on: client)
+        rescue Chorus::OverloadedError
+          nil
+        end
+
+        expect(usage.calls).to eq([started])
+      end
+    end
+
     it "takes on_usage from Chorus.configure" do
       Chorus.configure { |config| config.on_usage = ->(call) { calls << call } }
       stub_content(text)

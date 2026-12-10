@@ -4,8 +4,8 @@ require "anthropic"
 require_relative "errors"
 require_relative "usage"
 require_relative "client/completion"
-require_relative "client/error_translation"
 require_relative "client/stream_listener"
+require_relative "client/streamed_request"
 
 module Chorus
   # Thin wrapper around Anthropic's official Ruby SDK (see ADR 0004). This is
@@ -150,46 +150,27 @@ module Chorus
       params = request_params(system_prompt, messages, max_tokens || @max_tokens, output_schema)
       params[:tools] = tools if tools
       listener = StreamListener.for(on_text: on_text, on_search: on_search)
-      create_message = ->(request) { create_message(request, listener) }
+      cut_short = []
+      create_message = ->(request) { StreamedRequest.call(@anthropic, request, listener, cut_short) }
       completion = Completion.new(params, tool_handler: tool_handler, create_message: create_message)
       begin
         message, text = completion.run
         check_stop_reason(message, text)
         text
       ensure
-        report_usage(completion.responses, purpose, agent)
+        report_usage(completion.responses, cut_short.first, purpose, agent)
       end
     end
 
     private
 
-    def report_usage(responses, purpose, agent)
-      Usage::Call.from(responses, purpose: purpose, agent: agent).each do |call|
+    # `partial` is the response that failed partway through, if any: it
+    # ends the call, so there is at most one (ADR 0021).
+    def report_usage(responses, partial, purpose, agent)
+      Usage::Call.from(responses, partial: partial, purpose: purpose, agent: agent).each do |call|
         Usage.record(call)
         @on_usage&.call(call)
       end
-    end
-
-    # Streams one request and returns the whole message, as `create` would.
-    # The SDK retries only until the stream opens; an error partway through
-    # is raised. A stream that ends before the message does (no stop
-    # reason) is a dropped connection, not a short answer. The stream is
-    # closed however it ends, so an exception from `on_text` or `on_search`
-    # doesn't leave the connection open.
-    def create_message(params, listener)
-      stream = @anthropic.beta.messages.stream(**params)
-      stream.each(&listener) if listener
-      finished(stream.accumulated_message, stream.status)
-    rescue Anthropic::Errors::APIError => e
-      raise ErrorTranslation.call(e)
-    ensure
-      stream&.close
-    end
-
-    def finished(message, status)
-      return message if message&.stop_reason
-
-      raise ConnectionError.new("The stream ended before the message was complete", status: status)
     end
 
     def request_params(system_prompt, messages, max_tokens, output_schema)
