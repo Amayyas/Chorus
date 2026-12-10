@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/Amayyas/Chorus/compare/v0.22.0...v0.23.0) (2026-12-10)
+
+
+### Features
+
+* report the usage of a stream that fails partway through ([3cd2608](https://github.com/Amayyas/Chorus/commit/3cd26081457b095516d40f3a2db1bed1ce411be1)), closes [#124](https://github.com/Amayyas/Chorus/issues/124)
+
 ## [0.22.0](https://github.com/Amayyas/Chorus/compare/v0.21.0...v0.22.0) (2026-12-10)
 
 
