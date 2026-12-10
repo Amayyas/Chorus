@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/Amayyas/Chorus/compare/v0.21.0...v0.22.0) (2026-12-10)
+
+
+### Features
+
+* stream a search event as any agent on the message searches the web ([ad64731](https://github.com/Amayyas/Chorus/commit/ad6473111bf20c43d7f0c1f3e4c73c47139aba01)), closes [#122](https://github.com/Amayyas/Chorus/issues/122)
+
 ## [0.21.0](https://github.com/Amayyas/Chorus/compare/v0.20.0...v0.21.0) (2026-12-09)
 
 
