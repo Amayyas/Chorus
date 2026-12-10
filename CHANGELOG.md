@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.1](https://github.com/Amayyas/Chorus/compare/v0.23.0...v0.23.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* give Usage::Call and the event classes real JSON outside Rails ([6b873f0](https://github.com/Amayyas/Chorus/commit/6b873f02fec0dab578dde1c5eeee57e7e319c0e8)), closes [#135](https://github.com/Amayyas/Chorus/issues/135)
+
 ## [0.23.0](https://github.com/Amayyas/Chorus/compare/v0.22.0...v0.23.0) (2026-12-10)
 
 
