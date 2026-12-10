@@ -16,7 +16,8 @@ module Chorus
   # answer as a String, a response that isn't a complete answer raises a
   # Chorus::ResponseError, and SDK exceptions are translated into
   # Chorus::APIError and its subclasses. Retries, backoff, timeouts and the
-  # API version come from the SDK.
+  # API version come from the SDK; a stream that fails once open is retried
+  # the SDK's way, while nothing of it has reached the caller (ADR 0022).
   #
   # Every request is streamed (ADR 0018), whether or not the caller asks for
   # the text as it's written, so a long answer never hits an HTTP timeout.
@@ -81,7 +82,9 @@ module Chorus
     #   thinking included, for `chat` calls that don't pass their own
     #   (ADR 0019). The API rejects a value above the model's limit.
     # @param max_retries [Integer] retries after a retryable failure; 0 to
-    #   fail on the first error.
+    #   fail on the first error. The SDK's before a stream opens, and
+    #   Chorus's of a stream that fails once open, each up to this many
+    #   (ADR 0022).
     # @param timeout [Numeric] seconds to wait for each attempt.
     # @param on_usage [#call, nil] receives each Chorus::Usage::Call as a
     #   `chat` call ends, even one that then raises (ADR 0015)
@@ -105,6 +108,7 @@ module Chorus
       @max_tokens = max_tokens
       @fallbacks = fallbacks
       @on_usage = on_usage
+      @max_retries = max_retries
       @anthropic = Anthropic::Client.new(api_key: api_key, max_retries: max_retries, timeout: timeout)
     end
 
@@ -138,8 +142,9 @@ module Chorus
     # @return [String] the text of Claude's response, across every round.
     #   What it used goes to the open Chorus::Usage scope and to `on_usage`,
     #   whether or not it raises.
-    # @raise [Chorus::APIError] if the call fails (after the SDK's retries),
-    #   including partway through a stream, which is never retried
+    # @raise [Chorus::APIError] if the call fails, after any retries. A
+    #   stream that fails partway through is retried only if it passed
+    #   nothing to `on_text` or `on_search` (ADR 0022).
     # @raise [Chorus::RefusalError] if the model declined the request
     # @raise [Chorus::TruncatedResponseError] if the answer was cut off, or
     #   still calling tools after MAX_TOOL_ROUNDS rounds
@@ -149,25 +154,25 @@ module Chorus
              tool_handler: nil, purpose: :agent, agent: nil, on_text: nil, on_search: nil)
       params = request_params(system_prompt, messages, max_tokens || @max_tokens, output_schema)
       params[:tools] = tools if tools
-      listener = StreamListener.for(on_text: on_text, on_search: on_search)
-      cut_short = []
-      create_message = ->(request) { StreamedRequest.call(@anthropic, request, listener, cut_short) }
-      completion = Completion.new(params, tool_handler: tool_handler, create_message: create_message)
+      streamed = StreamedRequest.new(@anthropic, listener: StreamListener.for(on_text: on_text, on_search: on_search),
+                                                 max_retries: @max_retries)
+      completion = Completion.new(params, tool_handler: tool_handler, create_message: streamed)
       begin
         message, text = completion.run
         check_stop_reason(message, text)
         text
       ensure
-        report_usage(completion.responses, cut_short.first, purpose, agent)
+        report_usage(completion.responses, streamed.cut_short, purpose, agent)
       end
     end
 
     private
 
-    # `partial` is the response that failed partway through, if any: it
-    # ends the call, so there is at most one (ADR 0021).
-    def report_usage(responses, partial, purpose, agent)
-      Usage::Call.from(responses, partial: partial, purpose: purpose, agent: agent).each do |call|
+    # `cut_short` holds each response that failed partway through
+    # (ADR 0021): every retried one (ADR 0022), and the one that ended the
+    # call, if one did.
+    def report_usage(responses, cut_short, purpose, agent)
+      Usage::Call.from(responses, cut_short: cut_short, purpose: purpose, agent: agent).each do |call|
         Usage.record(call)
         @on_usage&.call(call)
       end

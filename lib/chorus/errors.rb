@@ -11,10 +11,12 @@ module Chorus
     end
   end
 
-  # Raised when a call to the Anthropic API fails: an HTTP error status, or no
-  # response at all. Retryable failures (429, 5xx, 529, dropped connections)
-  # have already been retried by the time this is raised. The underlying SDK
-  # exception is available as `#cause`.
+  # Raised when a call to the Anthropic API fails: an HTTP error status, an
+  # error partway through a stream, or no response at all. Retryable failures
+  # (429, 5xx, 529, dropped connections) have already been retried by the
+  # time this is raised, unless they came partway through a stream that had
+  # passed something on to the caller (ADR 0022). The underlying SDK
+  # exception, if any, is available as `#cause`.
   class APIError < StandardError
     # @return [Integer, nil] the HTTP status, or nil if there was no response
     attr_reader :status

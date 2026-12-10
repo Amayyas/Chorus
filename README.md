@@ -143,7 +143,9 @@ useful in tests. The settings:
   configured model.
 - `max_retries` (default `2`) and `timeout` (seconds per attempt, default
   `600`): rate limits (429), overloads (529), server errors and dropped
-  connections are retried with exponential backoff before an error is raised.
+  connections are retried with exponential backoff before an error is raised,
+  even partway through an answer, until any of it has reached you (see
+  [When a call fails](#when-a-call-fails)).
 - `max_own_turns` (default `5`) and `max_summary_subjects` (default `10`):
   the context limits described above.
 - `router` (default `:keyword`): `:llm` routes each message with a small
@@ -619,10 +621,11 @@ result[:response] # => the whole answer, as with no block
   longer plan aren't streamed, and neither is the model's thinking. Their
   web searches are, as `:search` events, which carry no answer text.
 - **If the message fails partway through,** `handle` raises as usual and
-  nothing is recorded: discard the text you've shown. Chorus doesn't retry
-  a stream that has started, so no text is ever sent twice. Raising in the
-  block, for example when your client has disconnected, fails the message
-  the same way.
+  nothing is recorded: discard the text you've shown. Chorus retries a
+  stream that fails only until it has sent your block a `:text` or
+  `:search` event (see [When a call fails](#when-a-call-fails)), so no text
+  is ever sent twice. Raising in the block, for example when your client
+  has disconnected, fails the message the same way.
 - **Threads:** with `plan`, step and search events come from the steps'
   threads, but the block is never called twice at once.
 - **Custom agents:** an agent object whose `call` doesn't take
@@ -667,7 +670,8 @@ usage.calls
   gives one entry per model.
 - **A response that fails partway through** (an error partway through
   the stream, a dropped connection, or an exception from your block) is
-  still counted, and its call has `partial: true`. Its input and cache
+  still counted, and its call has `partial: true`, even when a retry then
+  answered in full. Its input and cache
   tokens are exact, but its output tokens are the last count the stream
   gave, so the real number may be higher. Its web searches are counted
   only if the stream reached its final counts. A request that fails
@@ -710,6 +714,15 @@ what a failed stream reports.
   overloaded or rate-limit error that arrives partway through an answer
   raises the same classes, with a `#status` of 200, and a stream that
   stops before the answer ends raises `Chorus::ConnectionError`.
+
+Chorus retries those failures partway through an answer too, as long as
+nothing of the failed request has reached you: overloads, rate limits,
+server errors (`api_error`) and dropped connections. Each request gets up
+to `max_retries` retries, waiting as the SDK does (0.5 s, doubling up to
+8 s). Once that request has passed text to your block or `on_text`, or a
+search to `on_search`, its failure is raised instead, so no text is ever
+sent twice. Each failed attempt is billed, and counted in the call's usage
+with `partial: true`.
 
 The first two share the base class `Chorus::ResponseError`, which exposes
 `#stop_reason` and `#partial_text` (whatever text came back, which is not a
