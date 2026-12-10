@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "json"
+require_relative "plain_json"
 
 module Chorus
   # What a message's API calls used (ADR 0015): every call, with its
@@ -93,9 +93,7 @@ module Chorus
 
       private_class_method :tally, :parts_of, :add_server_tools, :model_of
 
-      # @return [Hash] `to_h`, which ActiveSupport's JSON encoding uses
-      #   rather than this object's (empty) instance variables
-      def as_json(*) = to_h
+      include PlainJSON
     end
 
     # Runs the block in a new scope.
@@ -168,16 +166,9 @@ module Chorus
       totals(all).merge(by_model: totals_by_model(all), calls: all.map(&:to_h))
     end
 
-    # @return [String] `to_h` as JSON, so a result with `usage:` can be
-    #   written out as is
-    def to_json(*)
-      to_h.to_json(*)
-    end
-
-    # @return [Hash] `to_h`, which ActiveSupport's JSON encoding (as in
-    #   Rails' `render json:`) uses rather than this object's instance
-    #   variables
-    def as_json(*) = to_h
+    # `to_json` gives `to_h` as JSON, so a result with `usage:` can be
+    # written out as is.
+    include PlainJSON
 
     private
 
