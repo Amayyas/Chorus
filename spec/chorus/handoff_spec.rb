@@ -72,6 +72,28 @@ RSpec.describe Chorus::Handoff do
       expect(events).to eq([Chorus::Event::Handoff.new(agent: :coder, task: "Write luhn?"), :answered])
     end
 
+    # ADR 0020.
+    it "passes the consulted agent's searches to on_event, by that agent" do
+      events = []
+      allow(client).to receive(:chat) do |on_search:, **|
+        on_search.call("luhn algorithm")
+        "def luhn?(n) = ..."
+      end
+      handoff = described_class.new(from: :research, agents: agents, request: "Explain Luhn", slice_for: slice_for,
+                                    on_event: ->(event) { events << event })
+
+      handoff.call("ask_agent", { agent: "coder", task: "Write luhn?" })
+
+      expect(events.last).to eq(Chorus::Event::Search.new(query: "luhn algorithm", agent: :coder))
+    end
+
+    it "passes no on_search to an agent whose call can't take it" do
+      handoff = described_class.new(from: :research, agents: agents, request: "Explain Luhn", slice_for: slice_for,
+                                    on_event: ->(_event) {})
+
+      expect(handoff.call("ask_agent", { agent: "custom", task: "Do it" })).to eq("custom answer")
+    end
+
     it "has the named agent answer the task, from its view of the request and the task" do
       expect(handoff.call("ask_agent", { agent: "coder", task: "Write luhn?" })).to eq("def luhn?(n) = ...")
 

@@ -50,8 +50,8 @@ curl -sN -X POST localhost:4567/conversations/6f1c…/messages/stream \
 ```
 
 The stream sends one event per Chorus event, named after its type (`text`,
-`handoff`), then `done` with the same JSON as `/messages`. If the answer
-fails partway through, it ends with `error` instead, as
+`handoff`, `search`), then `done` with the same JSON as `/messages`. If
+the answer fails partway through, it ends with `error` instead, as
 `{"error": "...", "status": 503}`, where `status` is what `/messages` would
 have answered with. Nothing was recorded then, so drop the text shown so
 far. A request that is wrong from the start (a 400) is answered as JSON,

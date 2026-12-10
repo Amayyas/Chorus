@@ -35,3 +35,4 @@ matcher:
     - Chorus::EventSink
     - Chorus::Keywords
     - Chorus::Client::ErrorTranslation
+    - Chorus::Client::StreamListener

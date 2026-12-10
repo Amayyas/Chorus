@@ -592,6 +592,7 @@ result = orchestrator.handle("Explain the Luhn checksum") do |event|
   case event
   in Chorus::Event::Text[text:] then print text
   in Chorus::Event::Handoff[agent:] then puts "\n(asking #{agent}...)"
+  in Chorus::Event::Search[query:] then puts "\n(searching for #{query}...)"
   else # a type added in a later version
   end
 end
@@ -606,28 +607,37 @@ result[:response] # => the whole answer, as with no block
     consulting another. Its own text carries on once that agent answers.
   - `Chorus::Event::Step` (`:step`, `number`, `agent`, `task`, `status`):
     in `plan`, a step has `:started` or `:finished`.
+  - `Chorus::Event::Search` (`:search`, `query`, `agent`): an agent working
+    on the message is searching the web for `query`. That's the agent
+    answering, an agent it consulted, or any step of a plan.
 
   Ignore types you don't know: later versions may add some.
 - **What's streamed** is only the answer: the answering agent's text in
   `handle`, and the planner's answer in `plan` (or the step's, for a
   one-step plan). Routing, summaries, consulted agents and the steps of a
-  longer plan aren't streamed, and neither is the model's thinking.
+  longer plan aren't streamed, and neither is the model's thinking. Their
+  web searches are, as `:search` events, which carry no answer text.
 - **If the message fails partway through,** `handle` raises as usual and
   nothing is recorded: discard the text you've shown. Chorus doesn't retry
   a stream that has started, so no text is ever sent twice. Raising in the
   block, for example when your client has disconnected, fails the message
   the same way.
-- **Threads:** with `plan`, step events come from the steps' threads, but
-  the block is never called twice at once.
+- **Threads:** with `plan`, step and search events come from the steps'
+  threads, but the block is never called twice at once.
+- **Custom agents:** an agent object whose `call` doesn't take
+  `on_search:` still works, but yields no `:search` events.
 - **Refusal fallbacks:** when a model declines partway through and another
   model takes over, the answer keeps what the first one wrote, and the
-  second carries on from it.
+  second carries on from it. A search the first model started has already
+  been yielded, even if it never ran.
 
 `Chorus::Client` streams every request, with or without a block, so long
 answers don't hit HTTP timeouts. The
 [Sinatra example](examples/sinatra/) streams answers as server-sent events.
 [ADR 0018](docs/adr/0018-stream-answers-through-a-block-of-events.md)
-explains the design.
+explains the design, and
+[ADR 0020](docs/adr/0020-stream-a-search-event-from-every-agent.md) the
+search events.
 
 ### Counting tokens
 
@@ -855,7 +865,8 @@ lib/chorus/
 ├── client.rb              # sole point of contact with the Anthropic API (official `anthropic` gem)
 ├── client/
 │   ├── completion.rb       # runs one request until the turn ends (pause_turn, client tools)
-│   └── error_translation.rb # maps the SDK's exceptions onto Chorus's error classes
+│   ├── error_translation.rb # maps the SDK's exceptions onto Chorus's error classes
+│   └── stream_listener.rb  # passes streamed text and web searches to on_text / on_search
 ├── errors.rb              # Chorus's error classes (API failures, refusals, cut-off answers)
 ├── agent.rb                # base class: factors out the call to Client
 ├── agents/

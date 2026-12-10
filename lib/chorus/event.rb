@@ -10,6 +10,7 @@ module Chorus
   #     case event
   #     in Chorus::Event::Text[text:] then print text
   #     in Chorus::Event::Handoff[agent:] then puts "(asking #{agent})"
+  #     in Chorus::Event::Search[query:] then puts "(searching for #{query})"
   #     else
   #     end
   #   end
@@ -34,6 +35,15 @@ module Chorus
     Step = Data.define(:number, :agent, :task, :status) do
       # @return [Symbol] :step
       def type = :step
+    end
+
+    # An agent working on the message is searching the web for `query`
+    # (ADR 0020): the agent answering, an agent it consulted or a plan
+    # step's. Yielded as the search starts; its results come back to the
+    # agent, not to the block.
+    Search = Data.define(:query, :agent) do
+      # @return [Symbol] :search
+      def type = :search
     end
   end
 end

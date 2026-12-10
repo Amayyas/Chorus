@@ -46,13 +46,16 @@ module Chorus
     #   Chorus::Client#chat
     # @param on_text [#call, nil] receives the answer's text as it's written
     #   (ADR 0018); see Chorus::Client#chat
+    # @param on_search [#call, nil] receives each web search's query
+    #   (ADR 0020); see Chorus::Client#chat
     # @return [String] the agent's response text
-    def call(context_slice, extra_tools: [], tool_handler: nil, on_text: nil)
+    def call(context_slice, extra_tools: [], tool_handler: nil, on_text: nil, on_search: nil)
       options = {}
       all_tools = [*tools, *extra_tools]
       options[:tools] = all_tools unless all_tools.empty?
       options[:tool_handler] = tool_handler if tool_handler
       options[:on_text] = on_text if on_text
+      options[:on_search] = on_search if on_search
       @client.chat(system_prompt: system_prompt, messages: context_slice, agent: name, **options)
     end
   end
