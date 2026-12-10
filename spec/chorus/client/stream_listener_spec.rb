@@ -44,6 +44,18 @@ RSpec.describe Chorus::Client::StreamListener do
       expect(heard).to eq([[:search, "luhn"]])
     end
 
+    it "returns true when it passed something on, and nil otherwise (ADR 0022)" do
+      listener = described_class.for(on_text: on_text, on_search: on_search)
+      events = [text("Hi"), stop({ query: "luhn" }), stop({}), event.new(:input_json, nil, nil)]
+
+      expect(events.map { |event| listener.call(event) }).to eq([true, true, nil, nil])
+    end
+
+    it "returns nil for what has no callback" do
+      expect(described_class.for(on_text: nil, on_search: on_search).call(text("Hi"))).to be_nil
+      expect(described_class.for(on_text: on_text, on_search: nil).call(stop({ query: "luhn" }))).to be_nil
+    end
+
     it "skips another server tool, a client tool, other events, and a query that isn't a String" do
       hear([stop({ query: "https://ruby-lang.org" }, name: :web_fetch),
             stop({ query: "ruby" }, type: :tool_use),
