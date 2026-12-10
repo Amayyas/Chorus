@@ -33,7 +33,7 @@ gem "simplecov", "~> 1.0", require: false
 gem "simplecov-cobertura", "~> 4.0", require: false
 gem "sinatra", "~> 4.2", require: false
 gem "sqlite3", active_record == "7.1" ? "~> 1.4" : "~> 2.10", require: false
-gem "webmock", "~> 3.25", require: false
+gem "webmock", "~> 4.4", require: false
 
 # Drivers for running the store's specs against PostgreSQL and MySQL, as
 # CI does (#114). Not installed unless asked for:
