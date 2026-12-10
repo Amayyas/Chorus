@@ -29,6 +29,12 @@ bundle exec rake        # both (Rakefile default task)
 All three run in CI on every pull request — a green PR locally should stay
 green there.
 
+`bundle exec rake live` makes real, billed calls to the Anthropic API, to
+check a change against it (see the README's
+[Against the real API](README.md#against-the-real-api)). Neither CI nor
+`rake` runs it. Run it after changing what Chorus sends to the API or
+reads back from it.
+
 ### The database store on PostgreSQL, MySQL or ActiveRecord 7.1
 
 The `ActiveRecordStore` specs use a SQLite file by default. CI also runs the

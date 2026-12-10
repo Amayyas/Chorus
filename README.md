@@ -760,11 +760,41 @@ bundle exec rubocop     # lint only
 bundle exec rake        # both (Rakefile default task)
 ```
 
-No test makes a network call — `Chorus::Client` is always mocked. The
+No test makes a network call: `Chorus::Client` is always mocked, except
+in the [live smoke test](#against-the-real-api). The
 `ActiveRecordStore` specs run against a SQLite file in a temporary
 directory, through the development-only `activerecord` and `sqlite3` gems.
 CI also runs them on PostgreSQL, MySQL and ActiveRecord 7.1; see
 [CONTRIBUTING](CONTRIBUTING.md) to do the same locally.
+
+### Against the real API
+
+`bundle exec rake live` runs a short smoke test against the real API, with
+Chorus's default models and settings. It checks that the API accepts
+Chorus's requests, and that its responses and stream events are what
+Chorus expects:
+
+- an answer streamed through a block, on Claude Opus 5.5;
+- a web search, with its `:search` events;
+- a handoff;
+- a plan of two steps or more;
+- the LLM router;
+- a response cut short by an exception from the block, still counted as
+  `partial`;
+- a summary.
+
+It prints each answer and its usage, then every call's tokens by model.
+
+- **It's billed:** about ten short calls, mostly on Claude Opus 5.5, plus
+  a web search or two, charged to the account it runs with.
+- **Credentials:** the SDK's own (`ant auth login`, or
+  `ANTHROPIC_API_KEY`). Without any, it says so and sends nothing.
+- **Never automatic:** `rake` and CI don't run it. To run it on GitHub,
+  add an `ANTHROPIC_API_KEY` repository secret, then start the "Live smoke
+  test" workflow by hand from the Actions tab.
+- **The model decides:** a few checks depend on what the model chooses,
+  such as consulting the coder or planning two steps. If one fails, read
+  its answer before suspecting Chorus.
 
 ## Running the demo
 

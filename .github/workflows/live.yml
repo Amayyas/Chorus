@@ -1,0 +1,27 @@
+name: Live smoke test
+
+# Runs `rake live`: real, billed calls to the Anthropic API (#136), with the
+# ANTHROPIC_API_KEY repository secret. Never runs on its own: start it by
+# hand from the Actions tab. Without the secret, it fails at once and sends
+# nothing.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Live smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Run against the real API
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: bundle exec rake live

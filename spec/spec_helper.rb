@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+# `rake live` sets this to run only the live smoke test (spec/live/), against
+# the real API: no coverage, and no WebMock.
+LIVE = ENV["CHORUS_LIVE"] == "1"
+
 require "simplecov"
 require "simplecov-cobertura"
 
@@ -11,7 +15,7 @@ SimpleCov.formatters = [
   SimpleCov::Formatter::CoberturaFormatter
 ]
 
-SimpleCov.start do
+LIVE || SimpleCov.start do
   skip "/spec/"
   # Example apps are exercised by specs but aren't part of the gem.
   skip "/examples/"
@@ -24,6 +28,7 @@ end
 require "chorus"
 # Blocks every real HTTP connection; Client specs stub the API with WebMock.
 require "webmock/rspec"
+WebMock.disable! if LIVE
 
 Dir[File.join(__dir__, "support", "**", "*.rb")].each { |file| require file }
 
@@ -34,6 +39,15 @@ RSpec.configure do |config|
 
   config.mock_with :rspec do |mocks|
     mocks.verify_partial_doubles = true
+  end
+
+  # Live examples make real, billed calls: only `rake live` runs them, and
+  # then it runs nothing else.
+  if LIVE
+    config.filter_run :live
+    config.after(:suite) { LiveReport.print }
+  else
+    config.filter_run_excluding :live
   end
 
   config.shared_context_metadata_behavior = :apply_to_host_groups
