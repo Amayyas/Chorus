@@ -10,9 +10,13 @@ RSpec.describe Chorus::Client do
 
   let(:api_url) { "https://api.anthropic.com/v1/messages" }
 
-  # The SDK waits between retries by calling `sleep` on its own client; stub
-  # that one object so retry specs run instantly.
-  before { allow(client.instance_variable_get(:@anthropic)).to receive(:sleep) }
+  # The SDK waits between retries by calling `sleep` on its own client, and
+  # Chorus between retries of a stream that failed once open with
+  # `Kernel.sleep` (ADR 0022); stub both so retry specs run instantly.
+  before do
+    allow(client.instance_variable_get(:@anthropic)).to receive(:sleep)
+    allow(Kernel).to receive(:sleep)
+  end
 
   # A complete Messages API response body.
   def message_body(content:, stop_reason: "end_turn", stop_details: nil, usage: { input_tokens: 10, output_tokens: 5 },
@@ -222,9 +226,10 @@ RSpec.describe Chorus::Client do
     it "raises a rate limit partway through as a RateLimitError, and any other error as an APIError" do
       stub_api(stream_response(message_body(content: []), error: { type: "rate_limit_error", message: "Slow down" }),
                stream_response(message_body(content: []), error: { type: "api_error", message: "Internal" }))
+      no_retries = described_class.new(api_key: "test-key", max_retries: 0)
 
-      expect { chat_streaming }.to raise_error(Chorus::RateLimitError)
-      expect { chat_streaming }.to raise_error(Chorus::APIError, /Internal/) { |error|
+      expect { chat(on: no_retries) }.to raise_error(Chorus::RateLimitError)
+      expect { chat(on: no_retries) }.to raise_error(Chorus::APIError, /Internal/) { |error|
         expect(error.class).to eq(Chorus::APIError)
       }
     end
@@ -327,6 +332,142 @@ RSpec.describe Chorus::Client do
       chat_listening(on_text: nil)
 
       expect(sent_body).to include("stream" => true)
+    end
+  end
+
+  # ADR 0022.
+  describe "#chat retrying a stream that fails partway through" do
+    let(:answer) { stream_response(message_body(content: [{ type: "text", text: "Recovered" }])) }
+    let(:heard) { [] }
+
+    def failing(type, content: [])
+      stream_response(message_body(content: content), error: { type: type, message: "#{type} happened" })
+    end
+
+    def chat_listening(on: client, on_text: ->(text) { heard << text }, on_search: nil)
+      on.chat(system_prompt: "You are helpful.", messages: [{ role: "user", content: "Hi" }],
+              on_text: on_text, on_search: on_search)
+    end
+
+    def no_retries = described_class.new(api_key: "test-key", max_retries: 0)
+
+    %w[overloaded_error rate_limit_error api_error].each do |type|
+      it "retries a stream failed by an #{type} event, waiting as the SDK does" do
+        stub_api(failing(type), answer)
+        allow(Kernel).to receive(:rand).and_return(0.5)
+
+        expect(chat).to eq("Recovered")
+        expect(a_request(:post, api_url)).to have_been_made.twice
+        expect(Kernel).to have_received(:sleep).once.with(0.4375)
+      end
+    end
+
+    it "retries a stream that ends before the message does" do
+      stub_api(answer.merge(body: answer[:body].sub(/event: message_delta.*/m, "")), answer)
+
+      expect(chat).to eq("Recovered")
+      expect(a_request(:post, api_url)).to have_been_made.twice
+    end
+
+    it "retries a connection that fails while the stream is read" do
+      stub_api(answer)
+      opened = 0
+      messages = client.instance_variable_get(:@anthropic).beta.messages
+      allow(messages).to receive(:stream).and_wrap_original do |original, **params|
+        stream = original.call(**params)
+        opened += 1
+        allow(stream).to receive(:each).and_raise(Anthropic::Errors::APIConnectionError.new(url: nil)) if opened == 1
+        stream
+      end
+
+      expect(chat).to eq("Recovered")
+      expect(opened).to eq(2)
+    end
+
+    it "retries with callbacks when the failed stream passed nothing to them, such as thinking" do
+      stub_api(failing("overloaded_error", content: [{ type: "thinking", thinking: "Hmm.", signature: "sig" },
+                                                     { type: "text", text: "Not heard" }]), answer)
+
+      expect(chat_listening(on_text: nil, on_search: ->(query) { heard << query })).to eq("Recovered")
+      expect(heard).to be_empty
+    end
+
+    it "retries the request that failed, though an earlier one of the call passed text on, which it keeps" do
+      paused = stream_response(message_body(content: [{ type: "text", text: "Searching. " }],
+                                            stop_reason: "pause_turn"))
+      stub_api(paused, failing("overloaded_error"), answer)
+
+      expect(chat_listening).to eq("Searching. Recovered")
+      expect(heard.join).to eq("Searching. Recovered")
+      expect(a_request(:post, api_url)).to have_been_made.times(3)
+    end
+
+    it "doesn't retry once a search reached on_search" do
+      search = { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "luhn" } }
+      stub_api(failing("overloaded_error", content: [search]), answer)
+
+      expect { chat_listening(on_text: nil, on_search: ->(query) { heard << query }) }
+        .to raise_error(Chorus::OverloadedError)
+      expect(heard).to eq(["luhn"])
+      expect(a_request(:post, api_url)).to have_been_made.once
+    end
+
+    it "doesn't retry a Chorus::APIError raised by the caller's own callback" do
+      stub_api(answer)
+
+      expect { chat_listening(on_text: ->(_text) { raise Chorus::ConnectionError, "mine" }) }
+        .to raise_error(Chorus::ConnectionError, "mine")
+      expect(a_request(:post, api_url)).to have_been_made.once
+    end
+
+    it "doesn't retry another error event" do
+      stub_api(failing("invalid_request_error"), answer)
+
+      expect { chat }.to raise_error(Chorus::APIError) { |error| expect(error.error_type).to eq("invalid_request_error") }
+      expect(a_request(:post, api_url)).to have_been_made.once
+    end
+
+    it "doesn't retry when max_retries is 0" do
+      stub_api(failing("overloaded_error"), answer)
+
+      expect { chat(on: no_retries) }.to raise_error(Chorus::OverloadedError)
+      expect(a_request(:post, api_url)).to have_been_made.once
+    end
+
+    it "raises the last error once max_retries retries have failed, waiting longer each time, up to 8 s" do
+      stub_api(failing("overloaded_error"))
+      waits = []
+      allow(Kernel).to receive(:sleep) { |seconds| waits << seconds }
+      allow(Kernel).to receive(:rand).and_return(0.5)
+
+      expect { chat(on: described_class.new(api_key: "test-key", max_retries: 6)) }
+        .to raise_error(Chorus::OverloadedError) { |error| expect(error.status).to eq(200) }
+      expect(a_request(:post, api_url)).to have_been_made.times(7)
+      expect(waits).to eq([0.4375, 0.875, 1.75, 3.5, 7.0, 7.0])
+    end
+
+    it "counts them apart from the SDK's retries before the stream opens, which each attempt still gets" do
+      stub_api(failing("overloaded_error"), error_response(529, "overloaded_error"),
+               error_response(529, "overloaded_error"), answer)
+
+      expect(chat).to eq("Recovered")
+      expect(a_request(:post, api_url)).to have_been_made.times(4)
+    end
+
+    it "raises at once when a retried stream fails to open, after the SDK's retries" do
+      stub_api(failing("overloaded_error"), error_response(529, "overloaded_error"))
+
+      expect { chat }.to raise_error(Chorus::OverloadedError) { |error| expect(error.status).to eq(529) }
+      expect(a_request(:post, api_url)).to have_been_made.times(4)
+    end
+
+    it "reports each failed attempt's usage with the answer's, marked partial" do
+      calls = []
+      stub_api(failing("overloaded_error"), answer)
+
+      chat(on: described_class.new(api_key: "test-key", on_usage: ->(call) { calls << call }))
+
+      expect(calls).to contain_exactly(have_attributes(input_tokens: 20, output_tokens: 10, partial: true))
     end
   end
 
@@ -695,8 +836,13 @@ RSpec.describe Chorus::Client do
     end
 
     # ADR 0021. message_start reports the input and a first output count;
-    # message_delta, at the end, the final counts.
+    # message_delta, at the end, the final counts. Not retried here; see
+    # "#chat retrying a stream that fails partway through".
     context "when a stream fails partway through" do
+      let(:client) do
+        described_class.new(api_key: "test-key", max_retries: 0, on_usage: ->(call) { calls << call })
+      end
+
       def start_usage
         { input_tokens: 120, output_tokens: 1, cache_creation_input_tokens: 7, cache_read_input_tokens: 90 }
       end

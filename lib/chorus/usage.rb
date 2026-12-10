@@ -35,21 +35,23 @@ module Chorus
     # `partial` is true when a response it counts failed partway through
     # (ADR 0021): its input and cache tokens are exact, but its output
     # tokens are a lower bound, and its server tool requests may be
-    # missing. It defaults to false.
+    # missing. The call's answer may still be complete, if a retry gave it
+    # (ADR 0022). It defaults to false.
     Call = Data.define(:purpose, :agent, :model, *FIELDS, :partial) do
       # @param responses [Array] the SDK responses of one call, each with
       #   `model` and `usage`
-      # @param partial [#model, #usage, nil] the usage of the response that
-      #   failed partway through, ending the call, if one did
+      # @param cut_short [Array<#model, #usage>] the usage of each response
+      #   that failed partway through: retried (ADR 0022), or ending the call
       # @param purpose [Symbol]
       # @param agent [Symbol, nil]
       # @return [Array<Call>] one per model, in the order they first answered
-      def self.from(responses, purpose:, agent:, partial: nil)
+      # @api private
+      def self.from(responses, purpose:, agent:, cut_short: [])
         tallies = Hash.new { |hash, model| hash[model] = FIELDS.to_h { |field| [field, 0] } }
         responses.each { |response| tally(tallies, response) }
-        cut_short = partial ? tally(tallies, partial) : []
+        partial = cut_short.flat_map { |response| tally(tallies, response) }
         tallies.map do |model, counts|
-          new(purpose: purpose, agent: agent, model: model, **counts, partial: cut_short.include?(model))
+          new(purpose: purpose, agent: agent, model: model, **counts, partial: partial.include?(model))
         end
       end
 

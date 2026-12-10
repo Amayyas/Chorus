@@ -139,12 +139,19 @@ RSpec.describe Chorus::Usage do
       expect(JSON.parse(usage_call(partial: true).to_json)).to include("partial" => true)
     end
 
-    it "marks only the models the response that failed partway through counted for" do
+    it "marks only the models the responses that failed partway through counted for" do
       calls = described_class::Call.from([answered("opus", 10), answered("haiku", 20)],
-                                         partial: answered("opus", 30), purpose: :agent, agent: :coder)
+                                         cut_short: [answered("opus", 30), answered("opus", 5)],
+                                         purpose: :agent, agent: :coder)
 
       expect(calls.map { |call| [call.model, call.input_tokens, call.partial] })
-        .to eq([["opus", 40, true], ["haiku", 20, false]])
+        .to eq([["opus", 45, true], ["haiku", 20, false]])
+    end
+
+    it "marks none partial when no response failed" do
+      calls = described_class::Call.from([answered("opus", 10)], purpose: :agent, agent: :coder)
+
+      expect(calls.map(&:partial)).to eq([false])
     end
 
     it "isn't summed into the totals" do
