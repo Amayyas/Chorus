@@ -657,13 +657,20 @@ usage.web_search_requests     # => 0
 usage.by_model                # => { "claude-opus-5-5" => { input_tokens: 2_310, ... } }
 usage.calls
 # => [#<data Chorus::Usage::Call purpose=:agent, agent=:coder, model="claude-opus-5-5",
-#      input_tokens=2310, output_tokens=845, ...>]
+#      input_tokens=2310, output_tokens=845, ..., partial=false>]
 ```
 
 - **Each call** gives its `purpose` (`:agent`, `:plan`, `:router`,
   `:summary` or `:merge`), the `agent` behind it, and the `model` that
   actually answered. A call partly answered by a refusal fallback model
   gives one entry per model.
+- **A response that fails partway through** (an error partway through
+  the stream, a dropped connection, or an exception from your block) is
+  still counted, and its call has `partial: true`. Its input and cache
+  tokens are exact, but its output tokens are the last count the stream
+  gave, so the real number may be higher. Its web searches are counted
+  only if the stream reached its final counts. A request that fails
+  before the stream starts counts nothing: nothing was billed.
 - **Tokens, not dollars:** multiply `by_model` by your own price table.
   Chorus ships none, since prices change between releases.
 - **To log every call**, including those of a message that then failed
@@ -681,7 +688,9 @@ usage.calls
   written out as JSON as is.
 
 [ADR 0015](docs/adr/0015-report-the-tokens-each-message-used.md) explains
-the design.
+the design, and
+[ADR 0021](docs/adr/0021-report-the-usage-of-a-stream-that-fails-partway.md)
+what a failed stream reports.
 
 ### When a call fails
 
@@ -866,7 +875,9 @@ lib/chorus/
 ├── client/
 │   ├── completion.rb       # runs one request until the turn ends (pause_turn, client tools)
 │   ├── error_translation.rb # maps the SDK's exceptions onto Chorus's error classes
-│   └── stream_listener.rb  # passes streamed text and web searches to on_text / on_search
+│   ├── stream_listener.rb  # passes streamed text and web searches to on_text / on_search
+│   ├── stream_usage.rb     # the latest usage a stream reported, for a response cut short
+│   └── streamed_request.rb # sends one request as a stream, returns the whole message
 ├── errors.rb              # Chorus's error classes (API failures, refusals, cut-off answers)
 ├── agent.rb                # base class: factors out the call to Client
 ├── agents/

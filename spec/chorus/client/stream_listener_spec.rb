@@ -22,7 +22,7 @@ RSpec.describe Chorus::Client::StreamListener do
   end
 
   describe ".for" do
-    it "is nil without on_text or on_search, so the stream isn't read event by event" do
+    it "is nil without on_text or on_search" do
       expect(described_class.for(on_text: nil, on_search: nil)).to be_nil
     end
 

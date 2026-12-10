@@ -36,3 +36,5 @@ matcher:
     - Chorus::Keywords
     - Chorus::Client::ErrorTranslation
     - Chorus::Client::StreamListener
+    - Chorus::Client::StreamUsage
+    - Chorus::Client::StreamedRequest

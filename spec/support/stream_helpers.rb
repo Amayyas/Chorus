@@ -10,15 +10,18 @@ module StreamHelpers
   #   `usage`, and optionally `stop_details` and `container`
   # @param error [Hash, nil] an `error` object to send after the content, in
   #   place of the end of the message
+  # @param start_usage [Hash, nil] the usage `message_start` reports, as the
+  #   API's does, before any output; by default the message's own
   # @return [Hash] a WebMock response
-  def stream_response(message, error: nil)
-    { status: 200, headers: { "content-type" => "text/event-stream" }, body: sse_body(message, error) }
+  def stream_response(message, error: nil, start_usage: nil)
+    start = start_usage ? message.merge(usage: start_usage) : message
+    { status: 200, headers: { "content-type" => "text/event-stream" }, body: sse_body(message, start, error) }
   end
 
   private
 
-  def sse_body(message, error)
-    events = [["message_start", { type: "message_start", message: message_start(message) }]]
+  def sse_body(message, start, error)
+    events = [["message_start", { type: "message_start", message: message_start(start) }]]
     message.fetch(:content).each_with_index { |block, index| events.concat(block_events(block, index)) }
     events.concat(error ? [["error", { type: "error", error: error }]] : message_end(message))
     events.map { |name, data| "event: #{name}\ndata: #{JSON.generate(data)}\n\n" }.join

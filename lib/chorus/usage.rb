@@ -31,29 +31,47 @@ module Chorus
     # `purpose` is :agent (an agent's answer, including handoffs, plan steps
     # and the planner's answer), :plan, :router, :summary or :merge; `agent`
     # is the agent's name, or nil.
-    Call = Data.define(:purpose, :agent, :model, *FIELDS) do
+    #
+    # `partial` is true when a response it counts failed partway through
+    # (ADR 0021): its input and cache tokens are exact, but its output
+    # tokens are a lower bound, and its server tool requests may be
+    # missing. It defaults to false.
+    Call = Data.define(:purpose, :agent, :model, *FIELDS, :partial) do
       # @param responses [Array] the SDK responses of one call, each with
       #   `model` and `usage`
+      # @param partial [#model, #usage, nil] the usage of the response that
+      #   failed partway through, ending the call, if one did
       # @param purpose [Symbol]
       # @param agent [Symbol, nil]
       # @return [Array<Call>] one per model, in the order they first answered
-      def self.from(responses, purpose:, agent:)
+      def self.from(responses, purpose:, agent:, partial: nil)
         tallies = Hash.new { |hash, model| hash[model] = FIELDS.to_h { |field| [field, 0] } }
         responses.each { |response| tally(tallies, response) }
-        tallies.map { |model, counts| new(purpose: purpose, agent: agent, model: model, **counts) }
+        cut_short = partial ? tally(tallies, partial) : []
+        tallies.map do |model, counts|
+          new(purpose: purpose, agent: agent, model: model, **counts, partial: cut_short.include?(model))
+        end
+      end
+
+      def initialize(partial: false, **)
+        super
       end
 
       # Tokens go to the model of each `usage.iterations` entry when there
       # are some (the top-level totals would count them twice), otherwise to
       # the response's model. Server tool requests are only reported at the
       # top level, for the response's model.
+      #
+      # @return [Array<String>] the models given tokens
       def self.tally(tallies, response)
         usage = response.usage
-        parts_of(usage).each do |part|
-          counts = tallies[model_of(part, response)]
-          TOKEN_FIELDS.each { |field| counts[field] += part.public_send(field).to_i }
+        models = parts_of(usage).map do |part|
+          model = model_of(part, response)
+          TOKEN_FIELDS.each { |field| tallies[model][field] += part.public_send(field).to_i }
+          model
         end
         add_server_tools(tallies, response.model.to_s, usage.server_tool_use)
+        models
       end
 
       def self.parts_of(usage)

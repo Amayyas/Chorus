@@ -123,6 +123,38 @@ RSpec.describe Chorus::Usage do
     end
   end
 
+  # ADR 0021.
+  describe "a Call cut short" do
+    let(:model_usage) do
+      Struct.new(:input_tokens, :output_tokens, :cache_creation_input_tokens, :cache_read_input_tokens,
+                 :server_tool_use, :iterations)
+    end
+    let(:response) { Struct.new(:model, :usage) }
+
+    def answered(model, input) = response.new(model, model_usage.new(input, 5, 0, 0, nil, nil))
+
+    it "isn't partial by default, and says so in its plain values and JSON" do
+      expect(opus.partial).to be(false)
+      expect(opus.to_h).to include(partial: false)
+      expect(JSON.parse(usage_call(partial: true).to_json)).to include("partial" => true)
+    end
+
+    it "marks only the models the response that failed partway through counted for" do
+      calls = described_class::Call.from([answered("opus", 10), answered("haiku", 20)],
+                                         partial: answered("opus", 30), purpose: :agent, agent: :coder)
+
+      expect(calls.map { |call| [call.model, call.input_tokens, call.partial] })
+        .to eq([["opus", 40, true], ["haiku", 20, false]])
+    end
+
+    it "isn't summed into the totals" do
+      usage = described_class.collect { described_class.record(usage_call(partial: true, input_tokens: 5)) }
+
+      expect(usage.to_h.except(:by_model, :calls).keys).to eq(described_class::FIELDS)
+      expect(usage.by_model.values.first.keys).to eq(described_class::FIELDS)
+    end
+  end
+
   it "doesn't let a caller change its calls" do
     usage = described_class.collect { described_class.record(opus) }
     usage.calls << haiku
