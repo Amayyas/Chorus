@@ -29,6 +29,7 @@ conversation that produced it is gone, and so a later change can say
 | [0018](0018-stream-answers-through-a-block-of-events.md) | Stream answers as they're written, through a block that receives events | Accepted |
 | [0019](0019-give-agent-answers-a-64k-token-ceiling.md) | Give agent answers a 64,000-token ceiling, as a setting | Accepted |
 | [0020](0020-stream-a-search-event-from-every-agent.md) | Stream a search event from every agent working on a message | Accepted |
+| [0021](0021-report-the-usage-of-a-stream-that-fails-partway.md) | Report the usage of a stream that fails partway through | Accepted |
 
 ## When to write one
 
