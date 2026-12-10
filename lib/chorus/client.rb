@@ -5,6 +5,7 @@ require_relative "errors"
 require_relative "usage"
 require_relative "client/completion"
 require_relative "client/error_translation"
+require_relative "client/stream_listener"
 
 module Chorus
   # Thin wrapper around Anthropic's official Ruby SDK (see ADR 0004). This is
@@ -131,6 +132,9 @@ module Chorus
     #   text (a String) as it's written, across every round (ADR 0018).
     #   Joined in order, the fragments equal the returned text. Thinking is
     #   never passed on.
+    # @param on_search [#call, nil] receives the query (a String) of each
+    #   web search the model makes, across every round, once the query is
+    #   complete and the server runs it (ADR 0020)
     # @return [String] the text of Claude's response, across every round.
     #   What it used goes to the open Chorus::Usage scope and to `on_usage`,
     #   whether or not it raises.
@@ -142,10 +146,11 @@ module Chorus
     #
     # All optional keywords past the first two; see #initialize.
     def chat(system_prompt:, messages:, max_tokens: nil, output_schema: nil, tools: nil, # rubocop:disable Metrics/ParameterLists
-             tool_handler: nil, purpose: :agent, agent: nil, on_text: nil)
+             tool_handler: nil, purpose: :agent, agent: nil, on_text: nil, on_search: nil)
       params = request_params(system_prompt, messages, max_tokens || @max_tokens, output_schema)
       params[:tools] = tools if tools
-      create_message = ->(request) { create_message(request, on_text) }
+      listener = StreamListener.for(on_text: on_text, on_search: on_search)
+      create_message = ->(request) { create_message(request, listener) }
       completion = Completion.new(params, tool_handler: tool_handler, create_message: create_message)
       begin
         message, text = completion.run
@@ -169,11 +174,11 @@ module Chorus
     # The SDK retries only until the stream opens; an error partway through
     # is raised. A stream that ends before the message does (no stop
     # reason) is a dropped connection, not a short answer. The stream is
-    # closed however it ends, so an exception from `on_text` doesn't leave
-    # the connection open.
-    def create_message(params, on_text)
+    # closed however it ends, so an exception from `on_text` or `on_search`
+    # doesn't leave the connection open.
+    def create_message(params, listener)
       stream = @anthropic.beta.messages.stream(**params)
-      stream.each { |event| on_text.call(event.text) if event.type == :text } if on_text
+      stream.each(&listener) if listener
       finished(stream.accumulated_message, stream.status)
     rescue Anthropic::Errors::APIError => e
       raise ErrorTranslation.call(e)

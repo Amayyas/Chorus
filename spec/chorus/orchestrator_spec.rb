@@ -511,6 +511,8 @@ RSpec.describe Chorus::Orchestrator do
 
     def text(value) = Chorus::Event::Text.new(text: value)
 
+    def search(query, agent) = Chorus::Event::Search.new(query: query, agent: agent)
+
     def stream(*parts, on_text:)
       parts.each { |part| on_text&.call(part) }
       parts.join
@@ -537,10 +539,23 @@ RSpec.describe Chorus::Orchestrator do
       expect(history).to eq([bug, "Check the loop bound."])
     end
 
-    it "asks the client for no stream without a block" do
+    it "asks the client for no stream, and no searches, without a block" do
       orchestrator.handle(bug)
 
-      expect(client).to have_received(:chat).with(hash_excluding(:on_text))
+      expect(client).to have_received(:chat).with(hash_excluding(:on_text, :on_search))
+    end
+
+    # ADR 0020.
+    it "yields a Search event as the agent searches the web, amid its text" do
+      allow(client).to receive(:chat) do |on_text:, on_search:, **|
+        on_search.call("ruby 3.5")
+        stream("Ruby 3.5 ", "is out.", on_text: on_text)
+      end
+
+      result = orchestrator.handle("What's the latest news on Ruby?") { |event| events << event }
+
+      expect(events).to eq([search("ruby 3.5", :web), text("Ruby 3.5 "), text("is out.")])
+      expect(result[:response]).to eq("Ruby 3.5 is out.")
     end
 
     it "records nothing when the answer fails after its first text" do
@@ -587,6 +602,24 @@ RSpec.describe Chorus::Orchestrator do
       expect(events[1].type).to eq(:handoff)
       expect(result[:response]).to eq("Let me ask. def luhn?(number) = ... Done.")
     end
+
+    it "yields the searches of the agent answering and of the one it consults, by each agent" do
+      allow(client).to receive(:chat) do |on_text: nil, on_search: nil, tool_handler: nil, **|
+        if tool_handler
+          on_search.call("luhn checksum")
+          tool_handler.call("ask_agent", { agent: "web", task: "Look up Luhn" }) + stream(" Done.", on_text:)
+        else
+          on_search.call("luhn")
+          "Luhn is a checksum."
+        end
+      end
+      orchestrator = described_class.new(client: client, handoffs: true)
+
+      orchestrator.handle("What is the Luhn checksum?") { |event| events << event }
+
+      handoff = Chorus::Event::Handoff.new(agent: :web, task: "Look up Luhn")
+      expect(events).to eq([search("luhn checksum", :research), handoff, search("luhn", :web), text(" Done.")])
+    end
   end
 
   describe "#plan with a block" do
@@ -613,6 +646,25 @@ RSpec.describe Chorus::Orchestrator do
                             text("All "), text("done.")])
       expect(events.first.type).to eq(:step)
       expect(result[:response]).to eq("All done.")
+    end
+
+    it "yields every step's searches, by its agent, though only the answer's text is streamed" do
+      allow(client).to receive(:chat) do |system_prompt:, agent:, on_search: nil, output_schema: nil, **options|
+        if output_schema then { steps: steps }.to_json
+        elsif system_prompt == Chorus::Agents::PlannerAgent::ANSWER_PROMPT
+          stream("All ", "done.", on_text: options[:on_text])
+        else
+          on_search.call("about #{agent}")
+          "step result"
+        end
+      end
+
+      orchestrator.plan("Explain it, then code it") { |event| events << event }
+
+      expect(events).to eq([step(1, :research, "A", :started), search("about research", :research),
+                            step(1, :research, "A", :finished), step(2, :coder, "B", :started),
+                            search("about coder", :coder), step(2, :coder, "B", :finished),
+                            text("All "), text("done.")])
     end
 
     it "streams the step's answer for a one-step plan" do

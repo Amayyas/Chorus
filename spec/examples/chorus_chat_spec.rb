@@ -194,6 +194,18 @@ RSpec.describe ChorusChat do
       expect(json["messages"].last).to include("content" => "Check the loop bound.")
     end
 
+    it "sends a search event as the agent searches the web (ADR 0020)" do
+      allow(client).to receive(:chat) do |on_text:, on_search:, **|
+        on_search.call("ruby 3.5")
+        on_text.call("It's out.")
+        "It's out."
+      end
+      stream_message(start_conversation, "What's the latest news on Ruby?")
+
+      expect(server_events.first(2))
+        .to eq([["search", { "query" => "ruby 3.5", "agent" => "web" }], ["text", { "text" => "It's out." }]])
+    end
+
     it "ends with an error event, with the status /messages would answer with, and saves nothing" do
       id = start_conversation
       allow(client).to receive(:chat) do |on_text:, **|

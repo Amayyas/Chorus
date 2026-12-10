@@ -16,6 +16,20 @@ RSpec.describe Chorus::EventSink do
 
   def plain(slice, tools: nil) = "Hi from #{slice} with #{tools}"
 
+  # A method that searches for "luhn" when given on_search.
+  def searching(slice, on_search: nil)
+    on_search&.call("luhn")
+    "Found #{slice}"
+  end
+
+  def search(query, agent) = Chorus::Event::Search.new(query: query, agent: agent)
+
+  describe "#listening?" do
+    it "is true with a block, false without" do
+      expect([sink.listening?, silent.listening?]).to eq([true, false])
+    end
+  end
+
   describe "#call" do
     it "passes the event to the block" do
       sink.call(text("Hi"))
@@ -65,8 +79,24 @@ RSpec.describe Chorus::EventSink do
       expect(events).to be_empty
     end
 
-    it "passes no on_text without a block" do
+    it "passes no on_text without a block, passing the rest on" do
       expect(silent.answer(->(_slice, on_text: nil) { on_text.inspect }, "slice")).to eq("nil")
+      expect(silent.answer(method(:streaming), "slice", tools: 1)).to eq("Hello from slice with 1")
+    end
+
+    # ADR 0020.
+    it "passes the agent's searches on as Search events, its text streamed or not" do
+      sink.answer(method(:searching), "a", agent: :web)
+      sink.answer(method(:searching), "b", agent: :coder, stream: false)
+
+      expect(events).to eq([search("luhn", :web), text("Found a"), search("luhn", :coder)])
+    end
+
+    it "passes no on_search without an agent, without a block, or to a method that can't take it" do
+      expect(sink.answer(method(:searching), "a")).to eq("Found a")
+      expect(silent.answer(method(:searching), "b", agent: :web)).to eq("Found b")
+      expect(sink.answer(method(:plain), "c", agent: :web, stream: false)).to eq("Hi from c with ")
+      expect(events).to eq([text("Found a")])
     end
   end
 
@@ -75,6 +105,15 @@ RSpec.describe Chorus::EventSink do
       sink.step({ agent: :coder, task: "B", after: [] }, 2, :started)
 
       expect(events).to eq([Chorus::Event::Step.new(number: 2, agent: :coder, task: "B", status: :started)])
+    end
+  end
+
+  describe "#searches_by" do
+    it "passes each query on as a Search event by the agent" do
+      sink.searches_by(:web).call("luhn")
+
+      expect(events).to eq([search("luhn", :web)])
+      expect(events.first.type).to eq(:search)
     end
   end
 end

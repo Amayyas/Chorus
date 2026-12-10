@@ -36,6 +36,19 @@ RSpec.describe Chorus::Agents::WebSearchAgent do
     end
   end
 
+  describe "#call with on_search" do
+    it "passes it on to the client, to hear each search (ADR 0020)" do
+      context_slice = [{ role: "user", content: "Ruby news?" }]
+      on_search = ->(_query) {}
+      allow(client).to receive(:chat).and_return("Ruby 3.5 is out.")
+
+      agent.call(context_slice, on_search: on_search)
+
+      expect(client).to have_received(:chat).with(system_prompt: agent.system_prompt, messages: context_slice,
+                                                  tools: agent.tools, agent: :web, on_search: on_search)
+    end
+  end
+
   describe "#call with extra tools" do
     it "sends them after its own, with the tool handler" do
       context_slice = [{ role: "user", content: "Ruby news?" }]

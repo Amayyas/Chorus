@@ -2,6 +2,7 @@
 
 require_relative "errors"
 require_relative "event"
+require_relative "keywords"
 
 module Chorus
   # One turn's handoffs (ADR 0012): the `ask_agent` tool offered to the agent
@@ -29,7 +30,9 @@ module Chorus
     # @param slice_for [#call] builds an agent's view for a task:
     #   `(agent, agent_name, task) -> Array<Hash>`
     # @param on_event [#call, nil] receives a Chorus::Event::Handoff as each
-    #   consultation starts (ADR 0018)
+    #   consultation starts (ADR 0018), then a Chorus::Event::Search for each
+    #   web search the consulted agent makes, if its `call` takes
+    #   `on_search:` (ADR 0020)
     def initialize(from:, agents:, request:, slice_for:, on_event: nil)
       @others = agents.except(from)
       @request = request
@@ -77,12 +80,18 @@ module Chorus
       agent_name, task = agent_and_task(input)
       agent = @others.fetch(agent_name)
       @on_event&.call(Event::Handoff.new(agent: agent_name, task: task))
-      response = agent.call(@slice_for.call(agent, agent_name, handed_task(task)))
+      response = agent.call(@slice_for.call(agent, agent_name, handed_task(task)), **searches(agent, agent_name))
       @handoffs << { agent: agent_name, task: task, response: response }
       response
     end
 
     private
+
+    def searches(agent, agent_name)
+      return {} unless @on_event && Keywords.accepted?(agent.method(:call), :on_search)
+
+      { on_search: ->(query) { @on_event.call(Event::Search.new(query: query, agent: agent_name)) } }
+    end
 
     # The same shape as a plan step's task (ADR 0011).
     def handed_task(task)

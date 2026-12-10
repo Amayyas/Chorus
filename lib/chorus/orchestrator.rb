@@ -78,13 +78,15 @@ module Chorus
     # With a block, the answer is streamed as it's written (ADR 0018): the
     # block receives Chorus::Event::Text events, whose text joined in order
     # is the `response`, and a Chorus::Event::Handoff as each consultation
-    # starts. Consulted agents' own text isn't streamed. If the message
+    # starts. Consulted agents' own text isn't streamed. A
+    # Chorus::Event::Search comes as any of these agents searches the web
+    # (ADR 0020), if its `call` takes `on_search:`. If the message
     # then fails, nothing is recorded: discard what was shown. An exception
     # raised in the block fails the message the same way.
     #
     # @param user_message [String] the incoming message to handle
-    # @yieldparam event [Chorus::Event::Text, Chorus::Event::Handoff] ignore
-    #   event types you don't know
+    # @yieldparam event [Chorus::Event::Text, Chorus::Event::Handoff,
+    #   Chorus::Event::Search] ignore event types you don't know
     # @return [Hash] `{agent: Symbol, response: String, usage:
     #   Chorus::Usage}`; with handoffs on, also `handoffs: [{agent:, task:,
     #   response:}, ...]`
@@ -113,12 +115,13 @@ module Chorus
     # With a block, the answer is streamed as it's written (ADR 0018): the
     # planner's answer, or the step's for a one-step plan, as
     # Chorus::Event::Text events, plus a Chorus::Event::Step as each step
-    # starts and finishes. The block may be called from the steps' threads,
-    # but never twice at once. If the plan then fails, nothing is recorded.
+    # starts and finishes, and a Chorus::Event::Search as any step's agent
+    # searches the web (ADR 0020). The block may be called from the steps'
+    # threads, but never twice at once. If the plan then fails, nothing is recorded.
     #
     # @param user_message [String] the request to plan
-    # @yieldparam event [Chorus::Event::Text, Chorus::Event::Step] ignore
-    #   event types you don't know
+    # @yieldparam event [Chorus::Event::Text, Chorus::Event::Step,
+    #   Chorus::Event::Search] ignore event types you don't know
     # @return [Hash] `{agent: :planner, response: String, steps: [{agent:,
     #   task:, after:, response:}, ...], usage: Chorus::Usage}`, the steps
     #   in plan order
@@ -169,9 +172,9 @@ module Chorus
 
     def answer(agent, agent_name, user_message, handoff, events)
       slice = slice_for(agent, agent_name, user_message)
-      return events.answer(agent.method(:call), slice) unless handoff
+      return events.answer(agent.method(:call), slice, agent: agent_name) unless handoff
 
-      events.answer(agent.method(:call), slice, extra_tools: [handoff.tool], tool_handler: handoff)
+      events.answer(agent.method(:call), slice, agent: agent_name, extra_tools: [handoff.tool], tool_handler: handoff)
     end
 
     # nil unless handoffs are on, the agent's `call` can take a tool, and
@@ -180,7 +183,7 @@ module Chorus
       return unless @handoffs && Keywords.accepted?(agent.method(:call), :tool_handler)
 
       handoff = Chorus::Handoff.new(from: agent_name, agents: @agents, request: user_message,
-                                    slice_for: method(:slice_for), on_event: events)
+                                    slice_for: method(:slice_for), on_event: (events if events.listening?))
       handoff if handoff.available?
     end
 
@@ -197,9 +200,10 @@ module Chorus
     end
 
     def run_step(planner, user_message, earlier, step, events, stream:) # rubocop:disable Metrics/ParameterLists
-      agent = @agents.fetch(step.fetch(:agent))
+      agent_name = step.fetch(:agent)
+      agent = @agents.fetch(agent_name)
       task = planner.step_task(user_message, earlier, step.fetch(:task))
-      events.answer(agent.method(:call), slice_for(agent, step.fetch(:agent), task), stream: stream)
+      events.answer(agent.method(:call), slice_for(agent, agent_name, task), agent: agent_name, stream: stream)
     end
 
     # The agent builds its own view if it can (Agent#slice_from); a custom

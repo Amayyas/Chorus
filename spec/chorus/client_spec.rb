@@ -269,6 +269,67 @@ RSpec.describe Chorus::Client do
     end
   end
 
+  # ADR 0020.
+  describe "#chat passing on web searches" do
+    let(:heard) { [] }
+
+    def search(query, id: "srvtoolu_1", name: "web_search")
+      { type: "server_tool_use", id: id, name: name, input: { query: query } }
+    end
+
+    def searched(content, stop_reason: "end_turn")
+      stream_response(message_body(content: content, stop_reason: stop_reason))
+    end
+
+    def chat_listening(on_text: ->(text) { heard << [:text, text] })
+      client.chat(system_prompt: "Search.", messages: [{ role: "user", content: "Ruby news?" }],
+                  on_text: on_text, on_search: ->(query) { heard << [:search, query] })
+    end
+
+    it "passes each web search's query to on_search, in order with the text, across a resume" do
+      stub_api(searched([{ type: "text", text: "Let me look" }, search("ruby 3.5")], stop_reason: "pause_turn"),
+               searched([search("ruby 3.5 release date", id: "srvtoolu_2"), { type: "text", text: "It's out." }]))
+
+      expect(chat_listening).to eq("Let me lookIt's out.")
+      expect(heard).to eq([[:text, "Let m"], [:text, "e look"], [:search, "ruby 3.5"],
+                           [:search, "ruby 3.5 release date"], [:text, "It's"], [:text, " out."]])
+    end
+
+    it "passes on searches without on_text" do
+      stub_content([search("ruby 3.5"), { type: "text", text: "It's out." }])
+
+      expect(chat_listening(on_text: nil)).to eq("It's out.")
+      expect(heard).to eq([[:search, "ruby 3.5"]])
+    end
+
+    it "passes on nothing for another server tool, a client tool call, or a search with no query" do
+      stub_content([search("https://ruby-lang.org", name: "web_fetch"),
+                    { type: "server_tool_use", id: "srvtoolu_2", name: "web_search", input: {} },
+                    { type: "tool_use", id: "toolu_1", name: "web_search", input: { query: "ruby" } }],
+                   stop_reason: "tool_use")
+
+      chat_listening(on_text: nil)
+
+      expect(heard).to be_empty
+    end
+
+    it "skips a search whose input isn't valid JSON" do
+      response = stream_response(message_body(content: [search("ruby"), { type: "text", text: "Done." }]))
+      stub_api(response.merge(body: response[:body].sub('{\"query\":\"ruby\"}', '{\"query\":')))
+
+      expect(chat_listening(on_text: nil)).to eq("Done.")
+      expect(heard).to be_empty
+    end
+
+    it "streams the same request with only on_search" do
+      stub_content([{ type: "text", text: "It's out." }])
+
+      chat_listening(on_text: nil)
+
+      expect(sent_body).to include("stream" => true)
+    end
+  end
+
   describe "#chat when the model declines (stop_reason: refusal)" do
     it "raises RefusalError with the category and explanation from stop_details" do
       stub_content(
