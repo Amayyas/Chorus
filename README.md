@@ -611,7 +611,8 @@ result[:response] # => the whole answer, as with no block
     on the message is searching the web for `query`. That's the agent
     answering, an agent it consulted, or any step of a plan.
 
-  Ignore types you don't know: later versions may add some.
+  Ignore types you don't know: later versions may add some. An event's
+  `to_h` and `to_json` give its fields, without its type.
 - **What's streamed** is only the answer: the answering agent's text in
   `handle`, and the planner's answer in `plan` (or the step's, for a
   one-step plan). Routing, summaries, consulted agents and the steps of a
@@ -685,7 +686,8 @@ usage.calls
 - **Around several messages**, `Chorus::Usage.collect { ... }` returns the
   usage of every call made in the block, including in threads it starts.
 - `usage.to_h` and `usage.to_json` give plain values, so a result can be
-  written out as JSON as is.
+  written out as JSON as is. So do each call's, as in an `on_usage` that
+  logs `call.to_json`.
 
 [ADR 0015](docs/adr/0015-report-the-tokens-each-message-used.md) explains
 the design, and

@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
+require_relative "plain_json"
+
 module Chorus
   # What Chorus::Orchestrator#handle and #plan yield to their block while a
   # message is handled (ADR 0018). Every event answers `type`; check it, or
   # match on the class, and ignore types you don't know: later versions may
-  # add some.
+  # add some. `to_h` and `to_json` give an event's fields, without its type.
   #
   #   orchestrator.handle("Explain Luhn") do |event|
   #     case event
@@ -21,6 +23,8 @@ module Chorus
     Text = Data.define(:text) do
       # @return [Symbol] :text
       def type = :text
+
+      include PlainJSON
     end
 
     # The agent answering the message is consulting another agent
@@ -28,6 +32,8 @@ module Chorus
     Handoff = Data.define(:agent, :task) do
       # @return [Symbol] :handoff
       def type = :handoff
+
+      include PlainJSON
     end
 
     # A plan step has started or finished (ADR 0016). `number` is counted
@@ -35,6 +41,8 @@ module Chorus
     Step = Data.define(:number, :agent, :task, :status) do
       # @return [Symbol] :step
       def type = :step
+
+      include PlainJSON
     end
 
     # An agent working on the message is searching the web for `query`
@@ -44,6 +52,8 @@ module Chorus
     Search = Data.define(:query, :agent) do
       # @return [Symbol] :search
       def type = :search
+
+      include PlainJSON
     end
   end
 end

@@ -136,8 +136,7 @@ RSpec.describe Chorus::Usage do
     it "isn't partial by default, and says so in its plain values and JSON" do
       expect(opus.partial).to be(false)
       expect(opus.to_h).to include(partial: false)
-      usage = described_class.collect { described_class.record(usage_call(partial: true)) }
-      expect(JSON.parse(usage.to_json)["calls"]).to contain_exactly(include("partial" => true))
+      expect(JSON.parse(usage_call(partial: true).to_json)).to include("partial" => true)
     end
 
     it "marks only the models the response that failed partway through counted for" do
