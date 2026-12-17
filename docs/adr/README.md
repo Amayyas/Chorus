@@ -31,6 +31,7 @@ conversation that produced it is gone, and so a later change can say
 | [0020](0020-stream-a-search-event-from-every-agent.md) | Stream a search event from every agent working on a message | Accepted |
 | [0021](0021-report-the-usage-of-a-stream-that-fails-partway.md) | Report the usage of a stream that fails partway through | Accepted |
 | [0022](0022-retry-a-stream-that-fails-before-anything-reached-the-caller.md) | Retry a stream that fails before anything reached the caller | Accepted |
+| [0023](0023-return-the-sources-an-answer-cites.md) | Return the sources an answer cites | Accepted |
 
 ## When to write one
 
