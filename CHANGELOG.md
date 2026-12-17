@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/Amayyas/Chorus/compare/v0.24.0...v0.25.0) (2026-12-17)
+
+
+### Features
+
+* return the sources an answer cites ([a4ff8fd](https://github.com/Amayyas/Chorus/commit/a4ff8fd3b78fef1c0832f6dad74e5e199536e70c)), refs [#141](https://github.com/Amayyas/Chorus/issues/141)
+
 ## [0.24.0](https://github.com/Amayyas/Chorus/compare/v0.23.1...v0.24.0) (2026-12-17)
 
 
