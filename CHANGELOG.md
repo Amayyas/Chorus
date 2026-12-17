@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/Amayyas/Chorus/compare/v0.23.1...v0.24.0) (2026-12-17)
+
+
+### Features
+
+* retry a stream that fails before anything reached the caller ([7edfd99](https://github.com/Amayyas/Chorus/commit/7edfd99f933d487bf06a380a37e9469a7bbb3346)), refs [#140](https://github.com/Amayyas/Chorus/issues/140)
+
 ## [0.23.1](https://github.com/Amayyas/Chorus/compare/v0.23.0...v0.23.1) (2026-12-10)
 
 
