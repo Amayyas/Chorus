@@ -55,13 +55,14 @@ require "chorus"
 orchestrator = Chorus::Orchestrator.new
 
 result = orchestrator.handle("There's a bug in my sort function")
-# => { agent: :coder, response: "...", usage: #<Chorus::Usage ...> }
+# => { agent: :coder, response: "...", sources: [], usage: #<Chorus::Usage ...> }
 
 result = orchestrator.handle("What is the capital of France?")
-# => { agent: :research, response: "...", usage: #<Chorus::Usage ...> }
+# => { agent: :research, response: "...", sources: [], usage: #<Chorus::Usage ...> }
 
 result = orchestrator.handle("What's the latest news on the Mars mission?")
-# => { agent: :web, response: "... (with source URLs)", usage: #<Chorus::Usage ...> }
+# => { agent: :web, response: "... (with source URLs)",
+#      sources: [{ url: "https://...", title: "...", agent: :web }], usage: #<Chorus::Usage ...> }
 ```
 
 Under the hood, on every call:
@@ -539,9 +540,19 @@ time (`latest`, `news`, `today`, `recently`…) and no coding word.
   agent answers without searching.
 - **Long searches** that the API pauses (`pause_turn`) are resumed
   automatically, up to 5 times; only the answer's text is kept.
+- **Sources as data:** `handle` and `plan` return `sources:`, the search
+  results the answer cites, as `{url:, title:, agent:}` Hashes (`title`
+  may be `nil`), each URL once, for citation links in a UI. They include
+  the sources of an agent it consulted and of every plan step, in step
+  order, each with the agent that cited it. A search result the answer
+  doesn't cite isn't listed, so an answer without citations gives `[]`.
+  Sources are never stored: a saved conversation keeps only the text.
+  A custom agent whose `call` doesn't take `on_source:` gives none.
 
 [ADR 0007](docs/adr/0007-search-the-web-with-the-server-side-tool.md)
-explains the design.
+explains the design, and
+[ADR 0023](docs/adr/0023-return-the-sources-an-answer-cites.md) the
+sources.
 
 ### Routing with a model
 
@@ -950,6 +961,7 @@ lib/chorus/
 ├── event.rb                # what handle and plan yield while streaming: Text, Handoff, Step
 ├── event_sink.rb           # passes one message's events to the caller's block
 ├── keywords.rb             # whether a custom agent or router takes a given keyword
+├── sources.rb              # gathers the sources answers cite into sources:
 └── orchestrator.rb         # entry point: handle(user_message), plan(user_message)
 ```
 

@@ -64,7 +64,8 @@ RSpec.describe ChorusChat do
     send_message(second, "Now fix the bug in my parser")
 
     expect(client).to have_received(:chat).with(
-      system_prompt: anything, messages: [{ role: "user", content: "Now fix the bug in my parser" }], agent: :coder
+      system_prompt: anything, messages: [{ role: "user", content: "Now fix the bug in my parser" }], agent: :coder,
+      on_source: instance_of(Proc)
     )
   end
 
@@ -95,7 +96,7 @@ RSpec.describe ChorusChat do
         { role: "assistant", content: "Answer to: There's a bug in my sort function" },
         { role: "user", content: "Now add tests for the code" }
       ],
-      agent: :coder
+      agent: :coder, on_source: instance_of(Proc)
     )
     expect(File.readlines(File.join(tmpdir, "#{id}.jsonl")).size).to eq(2)
   end

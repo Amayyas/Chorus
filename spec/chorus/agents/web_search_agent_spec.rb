@@ -49,6 +49,19 @@ RSpec.describe Chorus::Agents::WebSearchAgent do
     end
   end
 
+  describe "#call with on_source" do
+    it "passes it on to the client, to hear each cited source (ADR 0023)" do
+      context_slice = [{ role: "user", content: "Ruby news?" }]
+      on_source = ->(_url, _title) {}
+      allow(client).to receive(:chat).and_return("Ruby 3.5 is out.")
+
+      agent.call(context_slice, on_source: on_source)
+
+      expect(client).to have_received(:chat).with(system_prompt: agent.system_prompt, messages: context_slice,
+                                                  tools: agent.tools, agent: :web, on_source: on_source)
+    end
+  end
+
   describe "#call with extra tools" do
     it "sends them after its own, with the tool handler" do
       context_slice = [{ role: "user", content: "Ruby news?" }]

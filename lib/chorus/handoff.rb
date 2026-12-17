@@ -3,6 +3,7 @@
 require_relative "errors"
 require_relative "event"
 require_relative "keywords"
+require_relative "sources"
 
 module Chorus
   # One turn's handoffs (ADR 0012): the `ask_agent` tool offered to the agent
@@ -33,11 +34,14 @@ module Chorus
     #   consultation starts (ADR 0018), then a Chorus::Event::Search for each
     #   web search the consulted agent makes, if its `call` takes
     #   `on_search:` (ADR 0020)
-    def initialize(from:, agents:, request:, slice_for:, on_event: nil)
+    # @param sources [Array<Hash>] where each consulted agent's cited
+    #   sources go, if its `call` takes `on_source:` (ADR 0023)
+    def initialize(from:, agents:, request:, slice_for:, on_event: nil, sources: []) # rubocop:disable Metrics/ParameterLists
       @others = agents.except(from)
       @request = request
       @slice_for = slice_for
       @on_event = on_event
+      @sources = sources
       @handoffs = []
     end
 
@@ -80,7 +84,8 @@ module Chorus
       agent_name, task = agent_and_task(input)
       agent = @others.fetch(agent_name)
       @on_event&.call(Event::Handoff.new(agent: agent_name, task: task))
-      response = agent.call(@slice_for.call(agent, agent_name, handed_task(task)), **searches(agent, agent_name))
+      response = agent.call(@slice_for.call(agent, agent_name, handed_task(task)), **searches(agent, agent_name),
+                            **Sources.options(agent, agent_name, @sources))
       @handoffs << { agent: agent_name, task: task, response: response }
       response
     end
