@@ -139,6 +139,10 @@ module Chorus
     # @param on_search [#call, nil] receives the query (a String) of each
     #   web search the model makes, across every round, once the query is
     #   complete and the server runs it (ADR 0020)
+    # @param on_source [#call, nil] receives the `url` and `title` (a
+    #   String, or nil) of each web search result the answer cites, across
+    #   every round, in order, once the call has answered; never if it
+    #   raises (ADR 0023)
     # @return [String] the text of Claude's response, across every round.
     #   What it used goes to the open Chorus::Usage scope and to `on_usage`,
     #   whether or not it raises.
@@ -151,7 +155,7 @@ module Chorus
     #
     # All optional keywords past the first two; see #initialize.
     def chat(system_prompt:, messages:, max_tokens: nil, output_schema: nil, tools: nil, # rubocop:disable Metrics/ParameterLists
-             tool_handler: nil, purpose: :agent, agent: nil, on_text: nil, on_search: nil)
+             tool_handler: nil, purpose: :agent, agent: nil, on_text: nil, on_search: nil, on_source: nil)
       params = request_params(system_prompt, messages, max_tokens || @max_tokens, output_schema)
       params[:tools] = tools if tools
       streamed = StreamedRequest.new(@anthropic, listener: StreamListener.for(on_text: on_text, on_search: on_search),
@@ -160,6 +164,7 @@ module Chorus
       begin
         message, text = completion.run
         check_stop_reason(message, text)
+        pass_sources(completion.responses, on_source) if on_source
         text
       ensure
         report_usage(completion.responses, streamed.cut_short, purpose, agent)
@@ -175,6 +180,17 @@ module Chorus
       Usage::Call.from(responses, cut_short: cut_short, purpose: purpose, agent: agent).each do |call|
         Usage.record(call)
         @on_usage&.call(call)
+      end
+    end
+
+    # Only web search results are sources: a response cites nothing else.
+    def pass_sources(responses, on_source)
+      responses.flat_map(&:content).each do |block|
+        next unless block.type == :text
+
+        block.citations&.each do |citation|
+          on_source.call(citation.url, citation.title) if citation.type == :web_search_result_location
+        end
       end
     end
 

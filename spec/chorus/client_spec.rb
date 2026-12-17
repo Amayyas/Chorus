@@ -471,6 +471,56 @@ RSpec.describe Chorus::Client do
     end
   end
 
+  # ADR 0023.
+  describe "#chat passing on cited sources" do
+    let(:heard) { [] }
+
+    def cited(text, *citations) = { type: "text", text: text, citations: citations }
+
+    def web(url, title)
+      { type: "web_search_result_location", url: url, title: title, cited_text: "...", encrypted_index: "idx" }
+    end
+
+    def chat_citing
+      client.chat(system_prompt: "Search.", messages: [{ role: "user", content: "Ruby news?" }],
+                  on_source: ->(url, title) { heard << [url, title] })
+    end
+
+    it "passes each web search result the answer cites, across every round, in order" do
+      first = [{ type: "thinking", thinking: "Hmm.", signature: "sig" },
+               cited("Ruby 3.5 is out.", web("https://a.example", "A"), web("https://b.example", nil))]
+      stub_api(stream_response(message_body(content: first, stop_reason: "pause_turn")),
+               stream_response(message_body(content: [{ type: "text", text: " More. " },
+                                                      cited("Yes.", web("https://c.example", "C"))])))
+
+      expect(chat_citing).to eq("Ruby 3.5 is out. More. Yes.")
+      expect(heard).to eq([["https://a.example", "A"], ["https://b.example", nil], ["https://c.example", "C"]])
+    end
+
+    it "skips other kinds of citation" do
+      char = { type: "char_location", cited_text: "x", document_index: 0, document_title: "Doc",
+               start_char_index: 0, end_char_index: 1, file_id: nil }
+      stub_content([cited("Per the doc.", char)])
+
+      chat_citing
+
+      expect(heard).to be_empty
+    end
+
+    it "passes none when the call raises" do
+      stub_content([cited("Sorry.", web("https://a.example", "A"))], stop_reason: "refusal")
+
+      expect { chat_citing }.to raise_error(Chorus::RefusalError)
+      expect(heard).to be_empty
+    end
+
+    it "answers without on_source" do
+      stub_content([cited("Ruby 3.5 is out.", web("https://a.example", "A"))])
+
+      expect(chat).to eq("Ruby 3.5 is out.")
+    end
+  end
+
   describe "#chat when the model declines (stop_reason: refusal)" do
     it "raises RefusalError with the category and explanation from stop_details" do
       stub_content(

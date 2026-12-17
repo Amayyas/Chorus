@@ -87,6 +87,30 @@ RSpec.describe Chorus::Handoff do
       expect(events.last).to eq(Chorus::Event::Search.new(query: "luhn algorithm", agent: :coder))
     end
 
+    # ADR 0023.
+    it "adds the consulted agent's cited sources to sources, by that agent" do
+      sources = []
+      allow(client).to receive(:chat) do |on_source:, **|
+        on_source.call("https://luhn.example", "Luhn")
+        "def luhn?(n) = ..."
+      end
+      handoff = described_class.new(from: :research, agents: agents, request: "Explain Luhn", slice_for: slice_for,
+                                    sources: sources)
+
+      handoff.call("ask_agent", { agent: "coder", task: "Write luhn?" })
+
+      expect(sources).to eq([{ url: "https://luhn.example", title: "Luhn", agent: :coder }])
+    end
+
+    it "keeps the sources to itself without a list to add them to" do
+      allow(client).to receive(:chat) do |on_source:, **|
+        on_source.call("https://luhn.example", "Luhn")
+        "def luhn?(n) = ..."
+      end
+
+      expect(handoff.call("ask_agent", { agent: "coder", task: "Write luhn?" })).to eq("def luhn?(n) = ...")
+    end
+
     it "passes no on_search to an agent whose call can't take it" do
       handoff = described_class.new(from: :research, agents: agents, request: "Explain Luhn", slice_for: slice_for,
                                     on_event: ->(_event) {})
@@ -103,7 +127,7 @@ RSpec.describe Chorus::Handoff do
         system_prompt: Chorus::Agents::CoderAgent::SYSTEM_PROMPT,
         messages: [{ role: "user",
                      content: "<request>\nExplain Luhn, with code\n</request>\n\n<task>\nWrite luhn?\n</task>" }],
-        agent: :coder
+        agent: :coder, on_source: instance_of(Proc)
       )
     end
 

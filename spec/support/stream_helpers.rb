@@ -37,8 +37,9 @@ module StreamHelpers
      ["message_stop", { type: "message_stop" }]]
   end
 
-  # A text block streams its text in two halves; a tool call, its input as
-  # JSON; any other block arrives whole in content_block_start.
+  # A text block streams its citations, then its text in two halves; a tool
+  # call, its input as JSON; any other block arrives whole in
+  # content_block_start.
   def block_events(block, index)
     start, deltas = split_block(block)
     [["content_block_start", { type: "content_block_start", index: index, content_block: start }],
@@ -48,14 +49,18 @@ module StreamHelpers
 
   def split_block(block)
     case block[:type]
-    when "text"
-      text = block[:text]
-      halves = [text[0, text.size / 2], text[(text.size / 2)..]].reject(&:empty?)
-      [block.merge(text: ""), halves.map { |half| { type: "text_delta", text: half } }]
+    when "text" then split_text(block)
     when "tool_use", "server_tool_use"
       [block.merge(input: {}), [{ type: "input_json_delta", partial_json: JSON.generate(block[:input]) }]]
     else
       [block, []]
     end
+  end
+
+  def split_text(block)
+    text = block[:text]
+    halves = [text[0, text.size / 2], text[(text.size / 2)..]].reject(&:empty?)
+    citations = block.fetch(:citations, []).map { |citation| { type: "citations_delta", citation: citation } }
+    [block.merge(text: "").except(:citations), citations + halves.map { |half| { type: "text_delta", text: half } }]
   end
 end

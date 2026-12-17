@@ -44,7 +44,10 @@ RSpec/NestedGroups:
 
 # Context is one cohesive unit: the slicing rules (ADRs 0001, 0003) over a
 # thread-safe, optionally saved history (ADRs 0005, 0008). Splitting it only
-# to meet a line count would scatter those rules across files.
+# to meet a line count would scatter those rules across files. Orchestrator
+# is the one place a message's parts (routing, handoffs, plan steps, events,
+# usage, sources) come together; it passed 100 lines with sources (ADR 0023).
 Metrics/ClassLength:
   Exclude:
     - "lib/chorus/context.rb"
+    - "lib/chorus/orchestrator.rb"

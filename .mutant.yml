@@ -26,6 +26,7 @@ matcher:
     - Chorus::Agents::PlannerAgent::PlanReader
     - Chorus::Client::Completion
     - Chorus::Handoff
+    - Chorus::Sources
     - Chorus::LayeredSummary
     - Chorus::Summarizer
     - Chorus::Transcript
