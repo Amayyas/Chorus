@@ -47,6 +47,11 @@ makes network calls):
 export ANTHROPIC_API_KEY="sk-ant-..."
 ```
 
+> **Not tested against the real API:** no version from 0.4.0 on has been run
+> against it, only against simulated responses. If you have a key, you can
+> [run the live test](#against-the-real-api) and
+> [report](https://github.com/Amayyas/Chorus/issues/136) what it finds.
+
 ## Minimal usage example
 
 ```ruby
