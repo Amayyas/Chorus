@@ -27,8 +27,9 @@ end
 
 require "chorus"
 # Blocks every real HTTP connection; Client specs stub the API with WebMock.
-require "webmock/rspec"
-WebMock.disable! if LIVE
+# Not loaded for a live run: webmock/rspec enables itself again as the suite
+# starts, so WebMock.disable! here has no effect.
+require "webmock/rspec" unless LIVE
 
 Dir[File.join(__dir__, "support", "**", "*.rb")].each { |file| require file }
 
