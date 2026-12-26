@@ -56,15 +56,16 @@ module Chorus
     #   default, one for DEFAULT_MODEL at DEFAULT_EFFORT, with refusal
     #   fallbacks off (Claude Haiku 5.5 has none), DEFAULT_MAX_RETRIES and
     #   DEFAULT_TIMEOUT; credentials come from Chorus.configuration.
-    # @param fallback [#route] used when the routing call fails
+    # @param fallback [#route, nil] used when the routing call fails.
+    #   Defaults to a keyword router over the same agents.
     # @param on_fallback [#call, nil] receives the error each time `fallback`
     #   is used (Chorus::APIError, Chorus::ResponseError or
     #   Chorus::RoutingError), e.g. for logging
     # @raise [ArgumentError] if `agents` is empty or a description is missing
-    def initialize(agents: DEFAULT_AGENTS, client: nil, fallback: Router.new, on_fallback: nil)
+    def initialize(agents: DEFAULT_AGENTS, client: nil, fallback: nil, on_fallback: nil)
       @agents = validate_agents(agents)
       @client = client || default_client
-      @fallback = fallback
+      @fallback = fallback || Router.new(agents: @agents)
       @on_fallback = on_fallback
       @system_prompt = build_system_prompt
       @output_schema = build_output_schema

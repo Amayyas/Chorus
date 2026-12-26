@@ -243,7 +243,7 @@ module Chorus
 
     def default_router
       case (kind = Chorus.configuration.router)
-      when :keyword then Chorus::Router.new
+      when :keyword then Chorus::Router.new(agents: @agents)
       when :llm then Chorus::LLMRouter.new(agents: @agents.transform_values(&:description))
       else raise ArgumentError, "Chorus.configuration.router must be :keyword or :llm, got #{kind.inspect}"
       end

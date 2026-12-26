@@ -52,6 +52,17 @@ RSpec.describe Chorus::Router do
     end
   end
 
+  it "keeps keyword priority and defaults to the first registered agent without research" do
+    limited = described_class.new(agents: { helper: "General", web: "Search", coder: "Code" })
+
+    expect(limited.route("Review today's code")).to eq(:coder)
+    expect(limited.route("Draft an email")).to eq(:helper)
+  end
+
+  it "rejects an empty roster" do
+    expect { described_class.new(agents: {}) }.to raise_error(ArgumentError, /at least one agent/)
+  end
+
   it "accepts the previous agent but routes on the message alone" do
     expect(router.route("What is the capital of France?", previous_agent: :coder)).to eq(:research)
   end

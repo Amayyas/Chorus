@@ -871,6 +871,19 @@ RSpec.describe Chorus::Orchestrator do
       expect(router.calls).to eq(["Fix this bug"])
     end
 
+    it "routes writing, memory and review requests with just the README's web search agents" do
+      agents = {
+        coder: Chorus::Agents::CoderAgent.new(client: client),
+        research: Chorus::Agents::ResearchAgent.new(client: client),
+        web: Chorus::Agents::WebSearchAgent.new(client: client, max_searches: 2)
+      }
+      assistant = described_class.new(client: client, agents: agents)
+
+      expect(assistant.handle("Draft a short email")[:agent]).to eq(:research)
+      expect(assistant.handle("What did I ask earlier?")[:agent]).to eq(:research)
+      expect(assistant.handle("Review my code")[:agent]).to eq(:coder)
+    end
+
     it "uses the keyword router by default" do
       expect(orchestrator.instance_variable_get(:@router)).to be_a(Chorus::Router)
     end
