@@ -39,26 +39,35 @@ module Chorus
     REVIEW_KEYWORDS = %w[review critique].freeze
 
     DEFAULT_AGENT = :research
+    KEYWORDS = {
+      reviewer: REVIEW_KEYWORDS, coder: CODER_KEYWORDS, memory: MEMORY_KEYWORDS,
+      writer: WRITER_KEYWORDS, web: WEB_KEYWORDS
+    }.freeze
+
+    # @param agents [Hash{Symbol => Object}, nil] registered agents, or nil
+    #   for all built-ins. Only the keys matter.
+    # @raise [ArgumentError] if the given roster is empty
+    def initialize(agents: nil)
+      raise ArgumentError, "Router needs at least one agent" if agents && agents.empty?
+
+      @keywords = agents ? KEYWORDS.select { |name, _| agents.key?(name) } : KEYWORDS
+      @default_agent = agents && !agents.key?(DEFAULT_AGENT) ? agents.keys.first : DEFAULT_AGENT
+    end
 
     # @param message [String] the raw user message
     # @param previous_agent [Symbol, nil] the agent that answered the last
     #   turn. Accepted for the shared router interface, but not used: a
     #   keyword match says nothing about whether a message is a follow-up.
     # @return [Symbol] the agent name that should handle this message
-    #   (:reviewer, :coder, :memory, :writer, :web or :research)
+    #   (by default :research, or the first agent if it is absent)
     def route(message, previous_agent: nil) # rubocop:disable Lint/UnusedMethodArgument
       # Whole words, not substrings: `include?` would match "class" inside
       # "classical" or "news" inside "renews". Matching stays imperfect:
       # "function" is genuinely ambiguous ("a function" vs. "how it
       # functions"); Chorus::LLMRouter exists for that.
       words = message.downcase.scan(/\w+/)
-      return :reviewer if REVIEW_KEYWORDS.intersect?(words)
-      return :coder if CODER_KEYWORDS.intersect?(words)
-      return :memory if MEMORY_KEYWORDS.intersect?(words)
-      return :writer if WRITER_KEYWORDS.intersect?(words)
-      return :web if WEB_KEYWORDS.intersect?(words)
-
-      DEFAULT_AGENT
+      @keywords.each { |agent, keywords| return agent if keywords.intersect?(words) }
+      @default_agent
     end
   end
 end

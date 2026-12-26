@@ -540,6 +540,10 @@ time (`latest`, `news`, `today`, `recently`…) and no coding word.
   orchestrator = Chorus::Orchestrator.new(client: client, agents: agents)
   ```
 
+  The keyword router skips missing agents. Here, "Review my code" goes
+  to `:coder` and "Draft an email" goes to `:research`. If nothing matches
+  and you left out `:research`, the first agent in your Hash answers.
+
 - **Requirements:** the tool needs Claude 4.6 or later. If an admin has
   turned web search off for your organization in the Claude Console, the
   agent answers without searching.
@@ -580,7 +584,7 @@ end
 - **Follow-ups:** the router is told which agent answered the previous turn,
   so "now add tests for it" stays with the coder.
 - **Failures:** if the routing call fails, the message is routed by keyword
-  instead of raising. That covers an API error after one retry, a refusal,
+  among the same agents. That covers an API error after one retry, a refusal,
   or an answer that names no agent. Pass `on_fallback:` to hear about it:
 
   ```ruby

@@ -115,6 +115,14 @@ RSpec.describe Chorus::LLMRouter do
       expect(described_class.new(client: client).route("Fix this bug")).to eq(:coder)
     end
 
+    it "falls back within its own agents when the routing call fails" do
+      allow(client).to receive(:chat).and_raise(Chorus::ConnectionError.new("timed out"))
+      limited = described_class.new(client: client, agents: { "guide" => "Answers questions.", web: "Searches." })
+
+      expect(limited.route("Draft an email")).to eq(:guide)
+      expect(limited.route("Review today's news")).to eq(:web)
+    end
+
     it "passes the previous agent on to the fallback router" do
       fallback = instance_double(Chorus::Router, route: :research)
       allow(client).to receive(:chat).and_raise(Chorus::ConnectionError.new("timed out"))
